@@ -1,0 +1,243 @@
+import mysql, { Pool, PoolConnection } from 'mysql2/promise';
+import fs from 'fs';
+import path from 'path';
+import { env, isMysqlConfigured } from '../config/env.ts';
+
+declare global {
+  var _mysqlPool: Pool | undefined;
+  var _schemaInitialized: boolean | undefined;
+  var _schemaInitPromise: Promise<{ initialized: boolean; tablesCreated: number; error?: string }> | undefined;
+  var _inProcessLocks: Map<string, Promise<void>> | undefined;
+}
+
+function getLockMap(): Map<string, Promise<void>> {
+  if (!global._inProcessLocks) {
+    global._inProcessLocks = new Map<string, Promise<void>>();
+  }
+  return global._inProcessLocks;
+}
+
+export function isDeadlockError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; errno?: number; sqlState?: string; message?: string };
+  return (
+    e.code === 'ER_LOCK_DEADLOCK' ||
+    e.errno === 1213 ||
+    e.sqlState === '40001' ||
+    (typeof e.message === 'string' && e.message.toLowerCase().includes('deadlock found'))
+  );
+}
+
+export function getPool(): Pool {
+  if (!isMysqlConfigured()) {
+    throw new Error(
+      'MySQL database is not configured. Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, and MYSQL_DATABASE in environment variables.'
+    );
+  }
+
+  if (!global._mysqlPool) {
+    global._mysqlPool = mysql.createPool({
+      host: env.mysql.host,
+      port: env.mysql.port,
+      user: env.mysql.user,
+      password: env.mysql.password,
+      database: env.mysql.database,
+      waitForConnections: true,
+      connectionLimit: 15,
+      maxIdle: 10,
+      idleTimeout: 60000,
+      connectTimeout: 10000,
+      enableKeepAlive: true,
+      queueLimit: 0,
+      charset: 'utf8mb4',
+      dateStrings: ['DATE'],
+      ...(env.mysql.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
+  }
+
+  return global._mysqlPool;
+}
+
+export async function testMysqlConnection(): Promise<{ connected: boolean; error?: string; version?: string }> {
+  if (!isMysqlConfigured()) {
+    return {
+      connected: false,
+      error: 'MYSQL_HOST, MYSQL_USER, or MYSQL_DATABASE environment variables are not set.',
+    };
+  }
+
+  try {
+    const pool = getPool();
+    const [rows] = await pool.query<mysql.RowDataPacket[]>('SELECT VERSION() AS version');
+    const version = rows[0]?.version ? String(rows[0].version) : 'MySQL 8+';
+    return { connected: true, version };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unable to connect to MySQL server.';
+    return { connected: false, error: message };
+  }
+}
+
+export async function ensureSchemaInitialized(): Promise<{ initialized: boolean; tablesCreated: number; error?: string }> {
+  if (!isMysqlConfigured()) {
+    return { initialized: false, tablesCreated: 0, error: 'MySQL is not configured.' };
+  }
+
+  if (global._schemaInitialized) {
+    return { initialized: true, tablesCreated: 0 };
+  }
+
+  if (global._schemaInitPromise) {
+    return global._schemaInitPromise;
+  }
+
+  global._schemaInitPromise = (async () => {
+    const schemaPath = path.resolve(process.cwd(), 'sql', 'schema.sql');
+    if (!fs.existsSync(schemaPath)) {
+      return { initialized: false, tablesCreated: 0, error: 'Schema file sql/schema.sql not found.' };
+    }
+
+    const sqlText = fs.readFileSync(schemaPath, 'utf8');
+    const cleanedSql = sqlText
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('--'))
+      .join('\n');
+
+    const statements = cleanedSql
+      .split(/;\s*(?:\r?\n|$)/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    const pool = getPool();
+    const conn = await pool.getConnection();
+    let tablesCreated = 0;
+
+    try {
+      for (const stmt of statements) {
+        await conn.query(stmt);
+        if (/^CREATE TABLE/i.test(stmt)) {
+          tablesCreated++;
+        }
+      }
+
+      // Ensure existing tables include PILOT_BATCHES and CONTROL_BATCHES in dataset_type ENUMs
+      const enumTables = [
+        'file_upload_history',
+        'upload_source_headers',
+        'raw_imported_rows',
+        'data_quality_exceptions',
+      ];
+      const [colRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT TABLE_NAME, COLUMN_TYPE
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND COLUMN_NAME = 'dataset_type'
+           AND TABLE_NAME IN (?, ?, ?, ?)`,
+        enumTables
+      );
+      for (const row of colRows) {
+        const colType = String(row.COLUMN_TYPE || '');
+        const tableName = String(row.TABLE_NAME || '');
+        if ((!colType.includes('PILOT_BATCHES') || !colType.includes('CONTROL_BATCHES')) && enumTables.includes(tableName)) {
+          await conn.query(
+            `ALTER TABLE ${tableName}
+             MODIFY COLUMN dataset_type ENUM('DBL_OBSERVATION', 'SESSION_SCHEDULED', 'AE_ALIGNMENT', 'PILOT_BATCHES', 'CONTROL_BATCHES') NOT NULL`
+          );
+        }
+      }
+
+      global._schemaInitialized = true;
+      return { initialized: true, tablesCreated };
+    } catch (err: unknown) {
+      global._schemaInitialized = false;
+      const message = err instanceof Error ? err.message : 'Schema initialization failed.';
+      return { initialized: false, tablesCreated, error: message };
+    } finally {
+      conn.release();
+      global._schemaInitPromise = undefined;
+    }
+  })();
+
+  return global._schemaInitPromise;
+}
+
+export async function withTransaction<T>(
+  fn: (conn: PoolConnection) => Promise<T>,
+  maxRetries = 4
+): Promise<T> {
+  const pool = getPool();
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await conn.beginTransaction();
+      const result = await fn(conn);
+      await conn.commit();
+      return result;
+    } catch (err) {
+      try {
+        await conn.rollback();
+      } catch {
+        // ignore rollback failure on broken connection
+      }
+      if (isDeadlockError(err) && attempt < maxRetries) {
+        const delayMs = 75 * attempt + Math.floor(Math.random() * 80);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  throw new Error('Transaction failed after maximum deadlock retry attempts.');
+}
+
+export async function withWriteLock<T>(lockName: string, fn: () => Promise<T>): Promise<T> {
+  const locks = getLockMap();
+  const prev = locks.get(lockName) || Promise.resolve();
+
+  let releaseInProcess!: () => void;
+  const next = new Promise<void>((resolve) => {
+    releaseInProcess = resolve;
+  });
+  const chained = prev.then(() => next, () => next);
+  locks.set(lockName, chained);
+
+  await prev.catch(() => {});
+
+  const pool = getPool();
+  const lockConn = await pool.getConnection();
+  let acquiredDbLock = false;
+
+  try {
+    const [rows] = await lockConn.query<mysql.RowDataPacket[]>(
+      'SELECT GET_LOCK(?, 30) AS acquired',
+      [lockName]
+    );
+    acquiredDbLock = Number(rows[0]?.acquired) === 1;
+    if (!acquiredDbLock) {
+      throw new Error('Another database write operation is still in progress. Please retry in a moment.');
+    }
+    return await fn();
+  } finally {
+    if (acquiredDbLock) {
+      await lockConn.query('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => {});
+    }
+    lockConn.release();
+    releaseInProcess();
+    if (locks.get(lockName) === chained) {
+      locks.delete(lockName);
+    }
+  }
+}
+
+export function resetPoolCache(): void {
+  global._schemaInitialized = false;
+  global._schemaInitPromise = undefined;
+  if (global._mysqlPool) {
+    global._mysqlPool.end().catch(() => {});
+    global._mysqlPool = undefined;
+  }
+}

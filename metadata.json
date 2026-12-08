@@ -1,0 +1,6 @@
+{
+  "name": "DBL TRACKER – Academic Excellence Intelligence",
+  "description": "Centralized DBL Observation Monitoring, Session Matching, and Academic Excellence Intelligence Platform for Anudip Foundation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
