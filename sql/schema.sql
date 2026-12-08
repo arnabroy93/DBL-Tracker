@@ -418,4 +418,41 @@ CREATE TABLE IF NOT EXISTS control_batches (
   CONSTRAINT fk_control_upload FOREIGN KEY (upload_id) REFERENCES file_upload_history (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 15. Transient Chunk Upload Sessions (Serverless / Multi-instance safe)
+CREATE TABLE IF NOT EXISTS upload_chunk_sessions (
+  upload_session_id CHAR(36) NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  dataset_type VARCHAR(32) NOT NULL,
+  filename VARCHAR(255) NOT NULL,
+  file_size_bytes BIGINT UNSIGNED NOT NULL,
+  total_chunks INT UNSIGNED NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (upload_session_id),
+  KEY idx_chunk_sess_user (user_id, created_at),
+  KEY idx_chunk_sess_exp (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 16. Transient Chunk Binary Parts
+CREATE TABLE IF NOT EXISTS upload_chunk_parts (
+  upload_session_id CHAR(36) NOT NULL,
+  chunk_index INT UNSIGNED NOT NULL,
+  chunk_data LONGBLOB NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (upload_session_id, chunk_index),
+  CONSTRAINT fk_chunk_part_session FOREIGN KEY (upload_session_id) REFERENCES upload_chunk_sessions (upload_session_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 17. Transient Upload Preview Cache (Gzipped JSON for stateless Vercel confirm)
+CREATE TABLE IF NOT EXISTS upload_preview_cache (
+  preview_id CHAR(36) NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  dataset_type VARCHAR(32) NOT NULL,
+  preview_gzip LONGBLOB NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (preview_id),
+  KEY idx_preview_cache_exp (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

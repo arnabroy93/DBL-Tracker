@@ -255,7 +255,14 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
         });
       }
 
-      const jobInit = await apiFetch<{ jobId: string; stage: string; progressPct: number }>(
+      const jobInit = await apiFetch<{
+        jobId: string;
+        status?: 'PROCESSING' | 'COMPLETED' | 'FAILED';
+        stage: string;
+        progressPct: number;
+        result?: UploadPreviewResponse | null;
+        error?: string | null;
+      }>(
         `/api/uploads/chunk/${encodeURIComponent(uploadSessionId)}/complete`,
         { method: 'POST' }
       );
@@ -264,10 +271,17 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
         pct: Math.max(45, jobInit.progressPct ?? 50),
       });
 
-      const res = await pollUploadJob<UploadPreviewResponse>(jobInit.jobId, (stage, jobPct) => {
-        const scaledPct = Math.min(100, 45 + Math.round((jobPct / 100) * 55));
-        setUploadProgress({ stage, pct: scaledPct });
-      });
+      let res: UploadPreviewResponse;
+      if (jobInit.status === 'COMPLETED' && jobInit.result) {
+        res = jobInit.result;
+      } else if (jobInit.status === 'FAILED') {
+        throw new Error(jobInit.error || 'Failed to parse uploaded file.');
+      } else {
+        res = await pollUploadJob<UploadPreviewResponse>(jobInit.jobId, (stage, jobPct) => {
+          const scaledPct = Math.min(100, 45 + Math.round((jobPct / 100) * 55));
+          setUploadProgress({ stage, pct: scaledPct });
+        });
+      }
 
       if (!res || !res.previewId || !res.summary || !res.headerValidation) {
         throw new Error('Server returned an incomplete preview payload. Please retry the upload.');
@@ -299,7 +313,14 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
     setConfirming(true);
     setConfirmProgress({ stage: 'Starting MySQL import transaction...', pct: 5 });
     try {
-      const jobInit = await apiFetch<{ jobId: string; stage: string; progressPct: number }>(
+      const jobInit = await apiFetch<{
+        jobId: string;
+        status?: 'PROCESSING' | 'COMPLETED' | 'FAILED';
+        stage: string;
+        progressPct: number;
+        result?: ImportSummaryResponse | null;
+        error?: string | null;
+      }>(
         '/api/uploads/confirm-async',
         {
           method: 'POST',
@@ -311,9 +332,16 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
         }
       );
 
-      const summary = await pollUploadJob<ImportSummaryResponse>(jobInit.jobId, (stage, pct) => {
-        setConfirmProgress({ stage, pct });
-      });
+      let summary: ImportSummaryResponse;
+      if (jobInit.status === 'COMPLETED' && jobInit.result) {
+        summary = jobInit.result;
+      } else if (jobInit.status === 'FAILED') {
+        throw new Error(jobInit.error || 'Import confirmation failed.');
+      } else {
+        summary = await pollUploadJob<ImportSummaryResponse>(jobInit.jobId, (stage, pct) => {
+          setConfirmProgress({ stage, pct });
+        });
+      }
 
       if (!summary || !summary.matchingSummary) {
         throw new Error('Server returned an incomplete import summary.');

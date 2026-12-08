@@ -99,7 +99,24 @@ npm run dev
 
 ---
 
-## 8. Production Build & Deployment
+## 8. Deploying to Vercel
+
+This project is pre-configured for **Vercel** (`vercel.json` + `api/index.ts` serverless Express handler + Vite static frontend in `dist/`):
+
+1. Ensure you have a publicly reachable **MySQL 8+** database (such as Aiven, DigitalOcean Managed MySQL, Railway, AWS RDS, or Azure Database for MySQL) because Vercel Serverless Functions are stateless and cannot connect to `localhost`.
+2. Push this repository to GitHub/GitLab/Bitbucket and import it in the **Vercel Dashboard** (or deploy via `vercel` CLI).
+   - **Framework Preset**: Vite (auto-detected from `vercel.json`)
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+3. Add the following **Environment Variables** in Vercel Project Settings:
+   - Either `MYSQL_URL` (`mysql://user:password@host:port/dbl_tracker?ssl-mode=REQUIRED`) **or** individual `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`, and `MYSQL_SSL=true` (if required by your MySQL host)
+   - `SESSION_SECRET` (a strong 64-character random hex string)
+   - `ADMIN_BOOTSTRAP_PASSCODE` *(optional)*
+4. Deploy! On first request, the serverless backend automatically verifies and creates all required MySQL tables (`users`, `dbl_observations`, `pilot_batches`, `control_batches`, `upload_chunk_sessions`, `upload_preview_cache`, etc.).
+
+---
+
+## 9. Traditional Node.js Production Deployment
 
 1. Build the frontend bundle:
    ```bash

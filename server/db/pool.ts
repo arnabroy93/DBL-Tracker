@@ -1,6 +1,7 @@
 import mysql, { Pool, PoolConnection } from 'mysql2/promise';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { env, isMysqlConfigured } from '../config/env.ts';
 
 declare global {
@@ -8,6 +9,18 @@ declare global {
   var _schemaInitialized: boolean | undefined;
   var _schemaInitPromise: Promise<{ initialized: boolean; tablesCreated: number; error?: string }> | undefined;
   var _inProcessLocks: Map<string, Promise<void>> | undefined;
+}
+
+function resolveSchemaSqlPath(): string | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'sql', 'schema.sql'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'sql', 'schema.sql'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'sql', 'schema.sql'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
 }
 
 function getLockMap(): Map<string, Promise<void>> {
@@ -43,9 +56,9 @@ export function getPool(): Pool {
       password: env.mysql.password,
       database: env.mysql.database,
       waitForConnections: true,
-      connectionLimit: 15,
-      maxIdle: 10,
-      idleTimeout: 60000,
+      connectionLimit: env.isVercel ? 5 : 15,
+      maxIdle: env.isVercel ? 2 : 10,
+      idleTimeout: env.isVercel ? 20000 : 60000,
       connectTimeout: 10000,
       enableKeepAlive: true,
       queueLimit: 0,
@@ -91,8 +104,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
   }
 
   global._schemaInitPromise = (async () => {
-    const schemaPath = path.resolve(process.cwd(), 'sql', 'schema.sql');
-    if (!fs.existsSync(schemaPath)) {
+    const schemaPath = resolveSchemaSqlPath();
+    if (!schemaPath) {
       return { initialized: false, tablesCreated: 0, error: 'Schema file sql/schema.sql not found.' };
     }
 

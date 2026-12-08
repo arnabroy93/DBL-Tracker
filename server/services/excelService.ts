@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import zlib from 'zlib';
 import * as XLSX from 'xlsx';
 import mysql, { PoolConnection } from 'mysql2/promise';
 import { ensureSchemaInitialized, getPool, withTransaction, withWriteLock } from '../db/pool.ts';
@@ -61,6 +62,58 @@ function cleanupExpiredPreviews(): void {
     if (now - item.createdAt > PREVIEW_TTL_MS) {
       previewStore.delete(key);
     }
+  }
+}
+
+async function savePreviewToCache(preview: CachedPreview): Promise<void> {
+  cleanupExpiredPreviews();
+  previewStore.set(preview.previewId, preview);
+  try {
+    const pool = getPool();
+    await pool.query('DELETE FROM upload_preview_cache WHERE expires_at < NOW()').catch(() => {});
+    const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(preview), 'utf8'));
+    await pool.query(
+      `INSERT INTO upload_preview_cache (preview_id, user_id, dataset_type, preview_gzip, expires_at)
+       VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 MINUTE))
+       ON DUPLICATE KEY UPDATE
+         preview_gzip = VALUES(preview_gzip),
+         expires_at = VALUES(expires_at)`,
+      [preview.previewId, preview.userId, preview.datasetType, compressed]
+    );
+  } catch (err) {
+    console.warn('Preview DB cache write skipped:', err instanceof Error ? err.message : err);
+  }
+}
+
+async function loadPreviewFromCache(previewId: string): Promise<CachedPreview | null> {
+  cleanupExpiredPreviews();
+  const mem = previewStore.get(previewId);
+  if (mem) return mem;
+  try {
+    const pool = getPool();
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      'SELECT preview_gzip FROM upload_preview_cache WHERE preview_id = ? AND expires_at >= NOW() LIMIT 1',
+      [previewId]
+    );
+    const buf = rows[0]?.preview_gzip;
+    if (!buf) return null;
+    const jsonStr = zlib.gunzipSync(Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('utf8');
+    const parsed = JSON.parse(jsonStr) as CachedPreview;
+    previewStore.set(previewId, parsed);
+    return parsed;
+  } catch (err) {
+    console.warn('Preview DB cache read failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+async function deletePreviewFromCache(previewId: string): Promise<void> {
+  previewStore.delete(previewId);
+  try {
+    const pool = getPool();
+    await pool.query('DELETE FROM upload_preview_cache WHERE preview_id = ?', [previewId]);
+  } catch {
+    // non-fatal cleanup
   }
 }
 
@@ -642,7 +695,7 @@ async function evaluateAndCachePreview(params: {
   const previewId = crypto.randomUUID();
   const safeFilename = truncateStr(params.filename, 255) || 'upload.xlsx';
 
-  previewStore.set(previewId, {
+  await savePreviewToCache({
     previewId,
     userId: params.user.id,
     datasetType: params.datasetType,
@@ -806,19 +859,17 @@ export async function previewParsedMatrix(params: {
   });
 }
 
-export function validatePreviewReadyForConfirm(params: {
+export async function validatePreviewReadyForConfirm(params: {
   previewId: string;
   importMode: ImportMode;
   confirmFullRefresh: boolean;
   user: AuthUser;
-}): CachedPreview {
-  cleanupExpiredPreviews();
-
+}): Promise<CachedPreview> {
   if (inFlightPreviews.has(params.previewId)) {
     throw new Error('This import is already being processed. Please wait for it to finish.');
   }
 
-  const cached = previewStore.get(params.previewId);
+  const cached = await loadPreviewFromCache(params.previewId);
   if (!cached || cached.userId !== params.user.id) {
     throw new Error('Import preview expired or not found. Please upload the file again.');
   }
@@ -844,7 +895,7 @@ export async function confirmWorkbookImport(params: {
   ipAddress?: string | null;
   onProgress?: (stage: string, progressPct: number) => void;
 }) {
-  const cached = validatePreviewReadyForConfirm(params);
+  const cached = await validatePreviewReadyForConfirm(params);
   if (cached.datasetType === 'PILOT_BATCHES' || cached.datasetType === 'CONTROL_BATCHES') {
     await ensureSchemaInitialized();
   }
@@ -1363,7 +1414,7 @@ export async function confirmWorkbookImport(params: {
       })
     );
 
-    previewStore.delete(params.previewId);
+    await deletePreviewFromCache(params.previewId);
     return result;
   } finally {
     inFlightPreviews.delete(params.previewId);

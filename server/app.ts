@@ -1,0 +1,75 @@
+import express, { Express } from 'express';
+import { isMysqlConfigured } from './config/env.ts';
+import { ensureSchemaInitialized, testMysqlConnection } from './db/pool.ts';
+import authRoutes from './routes/authRoutes.ts';
+import uploadRoutes from './routes/uploadRoutes.ts';
+import analyticsRoutes from './routes/analyticsRoutes.ts';
+import recordsAndMatchingRoutes from './routes/recordsAndMatchingRoutes.ts';
+
+declare global {
+  var _cachedApiApp: Express | undefined;
+}
+
+export function createApiApp(): Express {
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use(express.json({ limit: '25mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+  app.get('/api/health', async (_req, res) => {
+    const configured = isMysqlConfigured();
+    if (!configured) {
+      res.json({
+        status: 'degraded',
+        mysqlConfigured: false,
+        mysqlConnected: false,
+        message: 'Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, and MYSQL_DATABASE in environment variables.',
+      });
+      return;
+    }
+    const conn = await testMysqlConnection();
+    res.json({
+      status: conn.connected ? 'ok' : 'degraded',
+      mysqlConfigured: true,
+      mysqlConnected: conn.connected,
+      mysqlVersion: conn.version || null,
+      mysqlError: conn.error || null,
+    });
+  });
+
+  // Lazily verify MySQL schema once per cold-started container (no-op once global._schemaInitialized is true)
+  app.use('/api', async (_req, _res, next) => {
+    if (isMysqlConfigured() && !global._schemaInitialized) {
+      await ensureSchemaInitialized().catch((err) => {
+        console.warn('Lazy MySQL schema check skipped:', err instanceof Error ? err.message : err);
+      });
+    }
+    next();
+  });
+
+  app.use('/api', authRoutes);
+  app.use('/api', uploadRoutes);
+  app.use('/api', analyticsRoutes);
+  app.use('/api', recordsAndMatchingRoutes);
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Centralized API error handler (handles Multer limits and unexpected errors cleanly)
+  app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const message = err instanceof Error ? err.message : 'Unexpected server error.';
+    console.error('API Error:', err);
+    res.status(400).json({ error: message });
+  });
+
+  return app;
+}
+
+export function getApiApp(): Express {
+  if (!global._cachedApiApp) {
+    global._cachedApiApp = createApiApp();
+  }
+  return global._cachedApiApp;
+}

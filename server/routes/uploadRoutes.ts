@@ -4,8 +4,9 @@ import multer from 'multer';
 import path from 'path';
 import mysql from 'mysql2/promise';
 import ExcelJS from 'exceljs';
+import { env } from '../config/env.ts';
 import { ensureSchemaInitialized, getPool } from '../db/pool.ts';
-import { AuthRequest, AuthUser, requireAuth, requireRole } from '../utils/auth.ts';
+import { AuthRequest, requireAuth, requireRole } from '../utils/auth.ts';
 import { loadAeIdentityContext } from '../services/aeIdentityService.ts';
 import { DatasetType } from '../utils/excelHeaders.ts';
 import {
@@ -21,20 +22,7 @@ const router = Router();
 
 const ALLOWED_EXTENSIONS = new Set(['.xlsx', '.xls', '.csv']);
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-const CHUNK_SESSION_TTL_MS = 15 * 60 * 1000;
 const JOB_TTL_MS = 15 * 60 * 1000;
-
-interface ChunkUploadSession {
-  uploadSessionId: string;
-  userId: number;
-  user: AuthUser;
-  datasetType: DatasetType;
-  filename: string;
-  fileSizeBytes: number;
-  totalChunks: number;
-  chunks: Array<Buffer | null>;
-  createdAt: number;
-}
 
 interface UploadAsyncJob {
   jobId: string;
@@ -49,16 +37,10 @@ interface UploadAsyncJob {
   finishedAt: number | null;
 }
 
-const chunkUploadSessions = new Map<string, ChunkUploadSession>();
 const uploadJobs = new Map<string, UploadAsyncJob>();
 
 function cleanupUploadStores(): void {
   const now = Date.now();
-  for (const [id, session] of chunkUploadSessions.entries()) {
-    if (now - session.createdAt > CHUNK_SESSION_TTL_MS) {
-      chunkUploadSessions.delete(id);
-    }
-  }
   for (const [id, job] of uploadJobs.entries()) {
     const refTime = job.finishedAt ?? job.createdAt;
     if (now - refTime > JOB_TTL_MS) {
@@ -149,62 +131,59 @@ router.post(
   '/uploads/chunk/init',
   requireAuth,
   requireRole(['ADMIN']),
-  (req: AuthRequest, res: Response) => {
+  async (req: AuthRequest, res: Response) => {
     cleanupUploadStores();
-    if (!req.user) {
-      res.status(401).json({ error: 'Authentication required.' });
-      return;
-    }
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
 
-    const datasetSlug = String(req.body?.datasetSlug || '');
-    const datasetType = SLUG_TO_DATASET[datasetSlug];
-    if (!datasetType) {
-      res.status(400).json({ error: 'Invalid dataset endpoint specified.' });
-      return;
-    }
+      const datasetSlug = String(req.body?.datasetSlug || '');
+      const datasetType = SLUG_TO_DATASET[datasetSlug];
+      if (!datasetType) {
+        res.status(400).json({ error: 'Invalid dataset endpoint specified.' });
+        return;
+      }
 
-    const rawFilename = typeof req.body?.filename === 'string' ? req.body.filename : '';
-    const filename = path.basename(rawFilename).trim() || 'upload.xlsx';
-    const ext = path.extname(filename).toLowerCase();
-    if (!ALLOWED_EXTENSIONS.has(ext)) {
-      res.status(400).json({ error: 'Unsupported file type. Only .xlsx, .xls, and .csv files are permitted.' });
-      return;
-    }
+      const rawFilename = typeof req.body?.filename === 'string' ? req.body.filename : '';
+      const filename = path.basename(rawFilename).trim() || 'upload.xlsx';
+      const ext = path.extname(filename).toLowerCase();
+      if (!ALLOWED_EXTENSIONS.has(ext)) {
+        res.status(400).json({ error: 'Unsupported file type. Only .xlsx, .xls, and .csv files are permitted.' });
+        return;
+      }
 
-    const fileSizeBytes = Number(req.body?.fileSizeBytes);
-    const totalChunks = Number(req.body?.totalChunks);
-    if (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0 || fileSizeBytes > MAX_UPLOAD_BYTES) {
-      res.status(400).json({ error: 'File must be between 1 byte and 50 MB.' });
-      return;
-    }
-    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
-      res.status(400).json({ error: 'Invalid chunk count.' });
-      return;
-    }
+      const fileSizeBytes = Number(req.body?.fileSizeBytes);
+      const totalChunks = Number(req.body?.totalChunks);
+      if (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0 || fileSizeBytes > MAX_UPLOAD_BYTES) {
+        res.status(400).json({ error: 'File must be between 1 byte and 50 MB.' });
+        return;
+      }
+      if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+        res.status(400).json({ error: 'Invalid chunk count.' });
+        return;
+      }
 
-    // Limit concurrent active chunk sessions per user to keep memory bounded
-    const userSessions = Array.from(chunkUploadSessions.values())
-      .filter((s) => s.userId === req.user!.id)
-      .sort((a, b) => a.createdAt - b.createdAt);
-    while (userSessions.length >= 5) {
-      const oldest = userSessions.shift();
-      if (oldest) chunkUploadSessions.delete(oldest.uploadSessionId);
+      await ensureSchemaInitialized();
+      const pool = getPool();
+      await pool.query('DELETE FROM upload_chunk_sessions WHERE expires_at < NOW()').catch(() => {});
+
+      const uploadSessionId = crypto.randomUUID();
+      await pool.query(
+        `INSERT INTO upload_chunk_sessions
+         (upload_session_id, user_id, dataset_type, filename, file_size_bytes, total_chunks, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 20 MINUTE))`,
+        [uploadSessionId, req.user.id, datasetType, filename.slice(0, 255), fileSizeBytes, totalChunks]
+      );
+
+      res.status(201).json({ uploadSessionId });
+    } catch (err: unknown) {
+      console.error('Chunk upload init error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to initialize upload session.',
+      });
     }
-
-    const uploadSessionId = crypto.randomUUID();
-    chunkUploadSessions.set(uploadSessionId, {
-      uploadSessionId,
-      userId: req.user.id,
-      user: req.user,
-      datasetType,
-      filename,
-      fileSizeBytes,
-      totalChunks,
-      chunks: new Array<Buffer | null>(totalChunks).fill(null),
-      createdAt: Date.now(),
-    });
-
-    res.status(201).json({ uploadSessionId });
   }
 );
 
@@ -212,77 +191,137 @@ router.post(
   '/uploads/chunk/:uploadSessionId/complete',
   requireAuth,
   requireRole(['ADMIN']),
-  (req: AuthRequest, res: Response) => {
+  async (req: AuthRequest, res: Response) => {
     cleanupUploadStores();
-    if (!req.user) {
-      res.status(401).json({ error: 'Authentication required.' });
-      return;
-    }
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
 
-    const uploadSessionId = String(req.params.uploadSessionId || '');
-    const session = chunkUploadSessions.get(uploadSessionId);
-    if (!session || session.userId !== req.user.id) {
-      res.status(404).json({ error: 'Upload session expired or not found. Please re-select the file.' });
-      return;
-    }
+      const uploadSessionId = String(req.params.uploadSessionId || '');
+      const pool = getPool();
+      const [sessRows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT upload_session_id, user_id, dataset_type, filename, file_size_bytes, total_chunks
+         FROM upload_chunk_sessions
+         WHERE upload_session_id = ? AND user_id = ? AND expires_at >= NOW()
+         LIMIT 1`,
+        [uploadSessionId, req.user.id]
+      );
+      const session = sessRows[0];
+      if (!session) {
+        res.status(404).json({ error: 'Upload session expired or not found. Please re-select the file.' });
+        return;
+      }
 
-    const missingIdx = session.chunks.findIndex((c) => c === null);
-    if (missingIdx >= 0) {
-      res.status(400).json({ error: `Missing upload chunk #${missingIdx + 1}. Please retry the upload.` });
-      return;
-    }
+      const totalChunks = Number(session.total_chunks);
+      const [partRows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT chunk_index, chunk_data
+         FROM upload_chunk_parts
+         WHERE upload_session_id = ?
+         ORDER BY chunk_index ASC`,
+        [uploadSessionId]
+      );
 
-    const fullBuffer = Buffer.concat(session.chunks as Buffer[]);
-    chunkUploadSessions.delete(uploadSessionId);
+      const chunkMap = new Map<number, Buffer>();
+      for (const p of partRows) {
+        const idx = Number(p.chunk_index);
+        chunkMap.set(idx, Buffer.isBuffer(p.chunk_data) ? p.chunk_data : Buffer.from(p.chunk_data));
+      }
 
-    if (fullBuffer.length === 0 || fullBuffer.length > MAX_UPLOAD_BYTES) {
-      res.status(400).json({ error: 'Uploaded file size is invalid or exceeds the 50 MB limit.' });
-      return;
-    }
+      const orderedBuffers: Buffer[] = [];
+      for (let i = 0; i < totalChunks; i++) {
+        const buf = chunkMap.get(i);
+        if (!buf) {
+          res.status(400).json({ error: `Missing upload chunk #${i + 1}. Please retry the upload.` });
+          return;
+        }
+        orderedBuffers.push(buf);
+      }
 
-    const jobId = crypto.randomUUID();
-    const job: UploadAsyncJob = {
-      jobId,
-      userId: req.user.id,
-      type: 'PREVIEW',
-      status: 'PROCESSING',
-      stage: 'Parsing uploaded workbook...',
-      progressPct: 10,
-      result: null,
-      error: null,
-      createdAt: Date.now(),
-      finishedAt: null,
-    };
-    uploadJobs.set(jobId, job);
+      const fullBuffer = Buffer.concat(orderedBuffers);
+      await pool.query('DELETE FROM upload_chunk_sessions WHERE upload_session_id = ?', [uploadSessionId]).catch(() => {});
 
-    setImmediate(async () => {
-      try {
+      if (fullBuffer.length === 0 || fullBuffer.length > MAX_UPLOAD_BYTES) {
+        res.status(400).json({ error: 'Uploaded file size is invalid or exceeds the 50 MB limit.' });
+        return;
+      }
+
+      const datasetType = String(session.dataset_type) as DatasetType;
+      const filename = String(session.filename);
+      const jobId = crypto.randomUUID();
+
+      // Vercel serverless functions freeze execution immediately after sending HTTP response,
+      // so run parsing inline inside the request lifecycle on Vercel.
+      if (env.isVercel) {
         const preview = await parseAndPreviewWorkbook({
           buffer: fullBuffer,
-          filename: session.filename,
+          filename,
           fileSizeBytes: fullBuffer.length,
-          datasetType: session.datasetType,
-          user: session.user,
-          onProgress: (stage, progressPct) => {
-            job.stage = stage;
-            job.progressPct = progressPct;
-          },
+          datasetType,
+          user: req.user,
         });
-        job.status = 'COMPLETED';
-        job.stage = 'Preview ready';
-        job.progressPct = 100;
-        job.result = preview;
-        job.finishedAt = Date.now();
-      } catch (err: unknown) {
-        console.error(`Async upload preview error (${session.datasetType}):`, err);
-        job.status = 'FAILED';
-        job.stage = 'Failed';
-        job.error = err instanceof Error ? err.message : 'Failed to parse uploaded spreadsheet.';
-        job.finishedAt = Date.now();
+        res.json({
+          jobId,
+          type: 'PREVIEW',
+          status: 'COMPLETED',
+          stage: 'Preview ready',
+          progressPct: 100,
+          result: preview,
+          error: null,
+        });
+        return;
       }
-    });
 
-    res.status(202).json({ jobId, status: job.status, stage: job.stage, progressPct: job.progressPct });
+      const job: UploadAsyncJob = {
+        jobId,
+        userId: req.user.id,
+        type: 'PREVIEW',
+        status: 'PROCESSING',
+        stage: 'Parsing uploaded workbook...',
+        progressPct: 10,
+        result: null,
+        error: null,
+        createdAt: Date.now(),
+        finishedAt: null,
+      };
+      uploadJobs.set(jobId, job);
+
+      const user = req.user;
+      setImmediate(async () => {
+        try {
+          const preview = await parseAndPreviewWorkbook({
+            buffer: fullBuffer,
+            filename,
+            fileSizeBytes: fullBuffer.length,
+            datasetType,
+            user,
+            onProgress: (stage, progressPct) => {
+              job.stage = stage;
+              job.progressPct = progressPct;
+            },
+          });
+          job.status = 'COMPLETED';
+          job.stage = 'Preview ready';
+          job.progressPct = 100;
+          job.result = preview;
+          job.finishedAt = Date.now();
+        } catch (err: unknown) {
+          console.error(`Async upload preview error (${datasetType}):`, err);
+          job.status = 'FAILED';
+          job.stage = 'Failed';
+          job.error = err instanceof Error ? err.message : 'Failed to parse uploaded spreadsheet.';
+          job.finishedAt = Date.now();
+        }
+      });
+
+      res.status(202).json({ jobId, status: job.status, stage: job.stage, progressPct: job.progressPct });
+    } catch (err: unknown) {
+      console.error('Complete chunk upload error:', err);
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to parse uploaded spreadsheet.',
+      });
+    }
   }
 );
 
@@ -291,36 +330,57 @@ router.post(
   requireAuth,
   requireRole(['ADMIN']),
   rawChunkParser,
-  (req: AuthRequest, res: Response) => {
-    if (!req.user) {
-      res.status(401).json({ error: 'Authentication required.' });
-      return;
-    }
+  async (req: AuthRequest, res: Response) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
 
-    const uploadSessionId = String(req.params.uploadSessionId || '');
-    const session = chunkUploadSessions.get(uploadSessionId);
-    if (!session || session.userId !== req.user.id) {
-      res.status(404).json({ error: 'Upload session expired or not found. Please re-select the file.' });
-      return;
-    }
+      const uploadSessionId = String(req.params.uploadSessionId || '');
+      const pool = getPool();
+      const [sessRows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT total_chunks FROM upload_chunk_sessions
+         WHERE upload_session_id = ? AND user_id = ? AND expires_at >= NOW()
+         LIMIT 1`,
+        [uploadSessionId, req.user.id]
+      );
+      const session = sessRows[0];
+      if (!session) {
+        res.status(404).json({ error: 'Upload session expired or not found. Please re-select the file.' });
+        return;
+      }
 
-    const chunkIndex = Number(req.params.chunkIndex);
-    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= session.totalChunks) {
-      res.status(400).json({ error: 'Invalid chunk index.' });
-      return;
-    }
+      const chunkIndex = Number(req.params.chunkIndex);
+      const totalChunks = Number(session.total_chunks);
+      if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= totalChunks) {
+        res.status(400).json({ error: 'Invalid chunk index.' });
+        return;
+      }
 
-    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-      res.status(400).json({ error: 'Empty or invalid binary upload chunk.' });
-      return;
-    }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty or invalid binary upload chunk.' });
+        return;
+      }
 
-    session.chunks[chunkIndex] = Buffer.from(req.body);
-    res.json({ ok: true, chunkIndex, receivedBytes: req.body.length });
+      await pool.query(
+        `INSERT INTO upload_chunk_parts (upload_session_id, chunk_index, chunk_data)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE chunk_data = VALUES(chunk_data)`,
+        [uploadSessionId, chunkIndex, Buffer.from(req.body)]
+      );
+
+      res.json({ ok: true, chunkIndex, receivedBytes: req.body.length });
+    } catch (err: unknown) {
+      console.error('Upload chunk part error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to store upload chunk.',
+      });
+    }
   }
 );
 
-router.post('/uploads/confirm-async', requireAuth, requireRole(['ADMIN']), (req: AuthRequest, res: Response) => {
+router.post('/uploads/confirm-async', requireAuth, requireRole(['ADMIN']), async (req: AuthRequest, res: Response) => {
   cleanupUploadStores();
   try {
     if (!req.user) {
@@ -336,7 +396,7 @@ router.post('/uploads/confirm-async', requireAuth, requireRole(['ADMIN']), (req:
       return;
     }
 
-    validatePreviewReadyForConfirm({
+    await validatePreviewReadyForConfirm({
       previewId,
       importMode,
       confirmFullRefresh,
@@ -344,6 +404,29 @@ router.post('/uploads/confirm-async', requireAuth, requireRole(['ADMIN']), (req:
     });
 
     const jobId = crypto.randomUUID();
+    const user = req.user;
+    const ipAddress = req.ip;
+
+    if (env.isVercel) {
+      const summary = await confirmWorkbookImport({
+        previewId,
+        importMode,
+        confirmFullRefresh,
+        user,
+        ipAddress,
+      });
+      res.json({
+        jobId,
+        type: 'CONFIRM',
+        status: 'COMPLETED',
+        stage: 'Import complete',
+        progressPct: 100,
+        result: summary,
+        error: null,
+      });
+      return;
+    }
+
     const job: UploadAsyncJob = {
       jobId,
       userId: req.user.id,
@@ -358,8 +441,6 @@ router.post('/uploads/confirm-async', requireAuth, requireRole(['ADMIN']), (req:
     };
     uploadJobs.set(jobId, job);
 
-    const user = req.user;
-    const ipAddress = req.ip;
     setImmediate(async () => {
       try {
         const summary = await confirmWorkbookImport({
