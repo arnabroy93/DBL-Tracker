@@ -241,7 +241,7 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
         const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/bootstrap-admin', {
           method: 'POST',
           body: JSON.stringify({
-            name: name.trim() || 'AE Administrator',
+            name: name.trim() || 'arnab.roy',
             email,
             password,
             bootstrapPasscode: bootstrapPasscode || undefined,
@@ -420,7 +420,7 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Academic Excellence Lead"
+                    placeholder="e.g. arnab.roy"
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
                 </div>

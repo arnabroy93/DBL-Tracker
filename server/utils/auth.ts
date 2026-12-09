@@ -1,8 +1,9 @@
 import crypto from 'crypto';
-import { Request, Response, NextFunction } from 'express';
-import mysql, { PoolConnection } from 'mysql2/promise';
+import { type Request, type Response, type NextFunction } from 'express';
+import mysql, { type PoolConnection } from 'mysql2/promise';
 import { env } from '../config/env.ts';
 import { getPool } from '../db/pool.ts';
+import { canonicalizeUserDisplayName } from './normalize.ts';
 
 export type UserRole = 'ADMIN' | 'AE_MANAGER' | 'AE_MEMBER';
 
@@ -127,9 +128,18 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       return;
     }
 
+    const resolvedName = canonicalizeUserDisplayName(
+      String(userRow.email),
+      userRow.name ? String(userRow.name) : '',
+      String(userRow.role)
+    );
+    if (resolvedName && resolvedName !== String(userRow.name || '')) {
+      pool.query('UPDATE users SET name = ? WHERE id = ?', [resolvedName, userRow.id]).catch(() => {});
+    }
+
     req.user = {
       id: Number(userRow.id),
-      name: String(userRow.name),
+      name: resolvedName || String(userRow.name || ''),
       email: String(userRow.email),
       role: userRow.role as UserRole,
       state: userRow.state ? String(userRow.state) : null,

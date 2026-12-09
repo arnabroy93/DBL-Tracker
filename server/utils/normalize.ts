@@ -17,6 +17,7 @@ const AE_EMAIL_ALIASES: Record<string, string> = {
   'ashok kumar yadav': 'brahma@anudip.org',
   'ashok.yadav': 'brahma@anudip.org',
   'arnabredmi3sprime@gmail.com': 'arnab.roy@anudip.org',
+  'arnab.roy': 'arnab.roy@anudip.org',
   'biswajit.chakroborty': 'biswajit.chakraborty@anudip.org',
   'biswajit chakroborty': 'biswajit.chakraborty@anudip.org',
   'biswajit.chakraborty': 'biswajit.chakraborty@anudip.org',
@@ -28,6 +29,41 @@ export function normalizeAeEmail(val: unknown): string | null {
   if (!s) return null;
   const lowered = s.toLowerCase().replace(/\s+/g, ' ');
   return AE_EMAIL_ALIASES[lowered] ?? lowered;
+}
+
+const ADMIN_PLACEHOLDER_NAMES = new Set([
+  '',
+  'admin',
+  'administrator',
+  'ae administrator',
+  'system administrator',
+]);
+
+export function canonicalizeUserDisplayName(
+  email: string | null | undefined,
+  name: string | null | undefined,
+  role?: string | null
+): string {
+  const normEmail = cleanString(email)?.toLowerCase() || '';
+  const cleanedName = cleanString(name) || '';
+  const lowerName = cleanedName.toLowerCase();
+  const isPlaceholder = ADMIN_PLACEHOLDER_NAMES.has(lowerName);
+
+  if (
+    normEmail === 'arnab.roy@anudip.org' ||
+    normEmail === 'arnabredmi3sprime@gmail.com'
+  ) {
+    if (isPlaceholder || lowerName === 'arnab.roy') {
+      return 'arnab.roy';
+    }
+    return cleanedName;
+  }
+
+  if (role === 'ADMIN' && isPlaceholder) {
+    return 'arnab.roy';
+  }
+
+  return cleanedName;
 }
 
 export function isValidEmail(email: string | null): boolean {

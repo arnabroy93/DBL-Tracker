@@ -1,10 +1,10 @@
-import { Router, Request, Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import mysql from 'mysql2/promise';
 import { env, isMysqlConfigured } from '../config/env.ts';
 import { ensureSchemaInitialized, getPool, testMysqlConnection, withTransaction, withWriteLock } from '../db/pool.ts';
 import {
-  AuthRequest,
-  UserRole,
+  type AuthRequest,
+  type UserRole,
   hashPassword,
   recordAuditLog,
   requireAuth,
@@ -12,7 +12,7 @@ import {
   signAuthToken,
   verifyPassword,
 } from '../utils/auth.ts';
-import { cleanString, isValidEmail, normalizeEmail } from '../utils/normalize.ts';
+import { canonicalizeUserDisplayName, cleanString, isValidEmail, normalizeEmail } from '../utils/normalize.ts';
 
 const router = Router();
 
@@ -89,8 +89,8 @@ router.post('/auth/bootstrap-admin', async (req: Request, res: Response) => {
 
     await ensureSchemaInitialized();
 
-    const name = cleanString(req.body?.name) || 'System Administrator';
     const email = normalizeEmail(req.body?.email);
+    const name = canonicalizeUserDisplayName(email, cleanString(req.body?.name) || 'arnab.roy', 'ADMIN') || 'arnab.roy';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const bootstrapPasscode = typeof req.body?.bootstrapPasscode === 'string' ? req.body.bootstrapPasscode : '';
 
@@ -202,11 +202,26 @@ router.post('/auth/login', async (req: Request, res: Response) => {
       return;
     }
 
+    const resolvedName =
+      canonicalizeUserDisplayName(
+        String(userRow.email),
+        userRow.name ? String(userRow.name) : '',
+        String(userRow.role)
+      ) || String(userRow.name || '');
+    const needsNameUpdate = resolvedName !== String(userRow.name || '');
+
     try {
       const loginConn = await pool.getConnection();
       try {
         await loginConn.query('SET SESSION innodb_lock_wait_timeout = 2');
-        await loginConn.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [userRow.id]);
+        if (needsNameUpdate) {
+          await loginConn.query('UPDATE users SET name = ?, last_login_at = NOW() WHERE id = ?', [
+            resolvedName,
+            userRow.id,
+          ]);
+        } else {
+          await loginConn.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [userRow.id]);
+        }
       } finally {
         await loginConn.query('SET SESSION innodb_lock_wait_timeout = DEFAULT').catch(() => {});
         loginConn.release();
@@ -220,7 +235,7 @@ router.post('/auth/login', async (req: Request, res: Response) => {
 
     const user = {
       id: Number(userRow.id),
-      name: String(userRow.name),
+      name: resolvedName,
       email: String(userRow.email),
       role: userRow.role as UserRole,
       state: userRow.state ? String(userRow.state) : null,
@@ -271,12 +286,34 @@ router.get('/users', requireAuth, requireRole(['ADMIN']), async (_req: AuthReque
               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
        FROM users ORDER BY id ASC`
     );
-    res.json({
-      users: rows.map((r) => ({
+    const staleIdsToFix: Array<{ id: number; name: string }> = [];
+    const normalizedUsers = rows.map((r) => {
+      const id = Number(r.id);
+      const emailStr = String(r.email || '');
+      const roleStr = String(r.role || '');
+      const rawName = r.name ? String(r.name) : '';
+      const resolvedName = canonicalizeUserDisplayName(emailStr, rawName, roleStr) || rawName;
+      if (resolvedName !== rawName) {
+        staleIdsToFix.push({ id, name: resolvedName });
+      }
+      return {
         ...r,
-        id: Number(r.id),
+        id,
+        name: resolvedName,
         is_active: Number(r.is_active) === 1,
-      })),
+      };
+    });
+
+    if (staleIdsToFix.length > 0) {
+      Promise.all(
+        staleIdsToFix.map((item) =>
+          pool.query('UPDATE users SET name = ? WHERE id = ?', [item.name, item.id]).catch(() => {})
+        )
+      ).catch(() => {});
+    }
+
+    res.json({
+      users: normalizedUsers,
     });
   } catch (err) {
     console.error('List users error:', err);
@@ -344,6 +381,7 @@ router.patch('/users/:id', requireAuth, requireRole(['ADMIN']), async (req: Auth
       return;
     }
 
+    const name = req.body?.name !== undefined ? cleanString(req.body.name) : undefined;
     const role = req.body?.role as UserRole | undefined;
     const isActive = typeof req.body?.is_active === 'boolean' ? (req.body.is_active ? 1 : 0) : undefined;
     const state = req.body?.state !== undefined ? cleanString(req.body.state) : undefined;
@@ -362,12 +400,13 @@ router.patch('/users/:id', requireAuth, requireRole(['ADMIN']), async (req: Auth
     const pool = getPool();
     await pool.query(
       `UPDATE users
-       SET role = COALESCE(?, role),
+       SET name = COALESCE(?, name),
+           role = COALESCE(?, role),
            is_active = COALESCE(?, is_active),
            state = COALESCE(?, state),
            centre_code = COALESCE(?, centre_code)
        WHERE id = ?`,
-      [role ?? null, isActive ?? null, state ?? null, centreCode ?? null, targetId]
+      [name ?? null, role ?? null, isActive ?? null, state ?? null, centreCode ?? null, targetId]
     );
 
     await recordAuditLog({
@@ -377,7 +416,7 @@ router.patch('/users/:id', requireAuth, requireRole(['ADMIN']), async (req: Auth
       action: 'USER_UPDATED',
       entityType: 'users',
       entityId: targetId,
-      details: { role, isActive, state, centreCode },
+      details: { name, role, isActive, state, centreCode },
       ipAddress: req.ip,
     });
 

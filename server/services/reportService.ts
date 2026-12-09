@@ -1,10 +1,10 @@
 import ExcelJS from 'exceljs';
 import mysql from 'mysql2/promise';
 import { getPool } from '../db/pool.ts';
-import { AuthUser } from '../utils/auth.ts';
+import { type AuthUser } from '../utils/auth.ts';
 import { loadAeIdentityContext } from './aeIdentityService.ts';
 import {
-  AnalyticsFilters,
+  type AnalyticsFilters,
   getAeMemberAnalytics,
   getAeMemberPerformanceReport,
   getCentreAndStateAnalytics,
@@ -59,6 +59,8 @@ export async function generateReportBuffer(params: {
       { header: 'Total Observations', key: 'totalObservations', width: 18 },
       { header: 'Pilot Observations', key: 'pilotObservations', width: 18 },
       { header: 'Control Observations', key: 'controlObservations', width: 18 },
+      { header: 'DBL Observation', key: 'dblObservations', width: 18 },
+      { header: 'Non DBL Observation', key: 'nonDblObservations', width: 20 },
       { header: 'Unique Trainers Observed', key: 'uniqueTrainersObserved', width: 22 },
       { header: 'Unique Batches Observed', key: 'uniqueBatchesObserved', width: 22 },
       { header: 'Matched Observations', key: 'matchedObservations', width: 20 },
@@ -149,11 +151,15 @@ export async function generateReportBuffer(params: {
       { header: 'Total Days Exemption', key: 'totalDaysExemption', width: 22 },
       { header: 'Working Day Consider', key: 'workingDayConsider', width: 22 },
       { header: 'Expected Observation', key: 'expectedObservation', width: 22 },
+      { header: 'DBL Observation', key: 'dblObservation', width: 18 },
+      { header: 'Non DBL Observation', key: 'nonDblObservation', width: 20 },
       { header: 'Observation Done', key: 'observationDone', width: 18 },
       { header: 'Lagging Behind', key: 'laggingBehind', width: 16 },
       { header: 'Observation % Achieved', key: 'observationPctAchieved', width: 22 },
     ];
     let totalExpected = 0;
+    let totalDblObs = 0;
+    let totalNonDblObs = 0;
     let totalDone = 0;
     let totalPilotBatches = 0;
     let totalControlBatches = 0;
@@ -161,6 +167,8 @@ export async function generateReportBuffer(params: {
     let totalControlObs = 0;
     for (const row of perf.detailedRows) {
       totalExpected += row.expectedObservation;
+      totalDblObs += row.dblObservation;
+      totalNonDblObs += row.nonDblObservation;
       totalDone += row.observationDone;
       totalPilotBatches += row.pilotBatchesCount;
       totalControlBatches += row.controlBatchesCount;
@@ -179,6 +187,8 @@ export async function generateReportBuffer(params: {
         totalDaysExemption: row.totalDaysExemption,
         workingDayConsider: row.workingDayConsider,
         expectedObservation: row.expectedObservation,
+        dblObservation: row.dblObservation,
+        nonDblObservation: row.nonDblObservation,
         observationDone: row.observationDone,
         laggingBehind: row.laggingBehind,
         observationPctAchieved: `${row.observationPctAchieved}%`,
@@ -199,6 +209,8 @@ export async function generateReportBuffer(params: {
       totalDaysExemption: perf.detailedPeriod.totalDaysExemption,
       workingDayConsider: perf.detailedPeriod.workingDayConsider,
       expectedObservation: totalExpected,
+      dblObservation: totalDblObs,
+      nonDblObservation: totalNonDblObs,
       observationDone: totalDone,
       laggingBehind: totalLagging,
       observationPctAchieved: `${totalPct}%`,
@@ -239,30 +251,75 @@ export async function generateReportBuffer(params: {
   } else if (params.reportType === 'trainer') {
     const data = await getTrainerAnalytics(params.filters, params.user);
     sheet.columns = [
-      { header: 'Trainer Name', key: 'trainerName', width: 26 },
-      { header: 'Trainer Email', key: 'trainerEmail', width: 32 },
-      { header: 'Employee Code', key: 'employeeCode', width: 16 },
-      { header: 'Role', key: 'role', width: 20 },
-      { header: 'State', key: 'state', width: 18 },
-      { header: 'Centre Code', key: 'centreCode', width: 16 },
-      { header: 'Batch Tag (Pilot/Control)', key: 'batchCategories', width: 22 },
-      { header: 'Pilot Batches', key: 'pilotBatchesCount', width: 14 },
-      { header: 'Control Batches', key: 'controlBatchesCount', width: 15 },
-      { header: 'Tagged Observing AE (AE Name)', key: 'taggedObservingAes', width: 28 },
-      { header: 'Total Scheduled Classes', key: 'totalScheduledClasses', width: 22 },
-      { header: 'Total DBL Observations', key: 'totalObservations', width: 22 },
-      { header: 'Unique AE Observers', key: 'uniqueAeObservers', width: 20 },
-      { header: 'Avg DBL Score', key: 'avgDblScore', width: 16 },
-      { header: 'Avg Observation %', key: 'avgObservationPct', width: 18 },
-      { header: 'Last Observation Date', key: 'lastObservationDate', width: 20 },
+      { header: 'Trainer Name', key: 'trainerName', width: 28 },
+      { header: 'Emp Code', key: 'employeeCode', width: 16 },
+      { header: 'Pilot Batch Scheduled', key: 'pilotBatchScheduled', width: 20 },
+      { header: 'Pilot Batch Conducted', key: 'pilotBatchConducted', width: 20 },
+      { header: 'Pilot Batch Observation', key: 'pilotBatchObservations', width: 22 },
+      { header: 'Pilot Batch Observed By (AE Name)', key: 'pilotBatchObservedBy', width: 28 },
+      { header: 'Control Batch Scheduled', key: 'controlBatchScheduled', width: 22 },
+      { header: 'Control Batch Conducted', key: 'controlBatchConducted', width: 22 },
+      { header: 'Control Batch Observation', key: 'controlBatchObservations', width: 24 },
+      { header: 'Control Batch Observed By (AE Name)', key: 'controlBatchObservedBy', width: 28 },
+      { header: 'Other Batch Scheduled', key: 'otherBatchScheduled', width: 20 },
+      { header: 'Other Batch Conducted', key: 'otherBatchConducted', width: 20 },
+      { header: 'Other Batch Observation', key: 'otherBatchObservations', width: 22 },
+      { header: 'Other Batch Observed By (AE Name)', key: 'otherBatchObservedBy', width: 28 },
     ];
+    let totPilotSched = 0;
+    let totPilotCond = 0;
+    let totPilotObs = 0;
+    let totCtrlSched = 0;
+    let totCtrlCond = 0;
+    let totCtrlObs = 0;
+    let totOtherSched = 0;
+    let totOtherCond = 0;
+    let totOtherObs = 0;
     for (const row of data) {
+      totPilotSched += row.pilotBatchScheduled;
+      totPilotCond += row.pilotBatchConducted;
+      totPilotObs += row.pilotBatchObservations;
+      totCtrlSched += row.controlBatchScheduled;
+      totCtrlCond += row.controlBatchConducted;
+      totCtrlObs += row.controlBatchObservations;
+      totOtherSched += row.otherBatchScheduled;
+      totOtherCond += row.otherBatchConducted;
+      totOtherObs += row.otherBatchObservations;
       sheet.addRow({
-        ...row,
-        batchCategories: row.batchCategories.join(', '),
-        taggedObservingAes: row.taggedObservingAes.join(', '),
+        trainerName: row.trainerName,
+        employeeCode: row.employeeCode || '',
+        pilotBatchScheduled: row.pilotBatchScheduled,
+        pilotBatchConducted: row.pilotBatchConducted,
+        pilotBatchObservations: row.pilotBatchObservations,
+        pilotBatchObservedBy: row.pilotBatchObservedBy.join(', '),
+        controlBatchScheduled: row.controlBatchScheduled,
+        controlBatchConducted: row.controlBatchConducted,
+        controlBatchObservations: row.controlBatchObservations,
+        controlBatchObservedBy: row.controlBatchObservedBy.join(', '),
+        otherBatchScheduled: row.otherBatchScheduled,
+        otherBatchConducted: row.otherBatchConducted,
+        otherBatchObservations: row.otherBatchObservations,
+        otherBatchObservedBy: row.otherBatchObservedBy.join(', '),
       });
     }
+    const totalRow = sheet.addRow({
+      trainerName: 'Total / Overall',
+      employeeCode: '',
+      pilotBatchScheduled: totPilotSched,
+      pilotBatchConducted: totPilotCond,
+      pilotBatchObservations: totPilotObs,
+      pilotBatchObservedBy: '',
+      controlBatchScheduled: totCtrlSched,
+      controlBatchConducted: totCtrlCond,
+      controlBatchObservations: totCtrlObs,
+      controlBatchObservedBy: '',
+      otherBatchScheduled: totOtherSched,
+      otherBatchConducted: totOtherCond,
+      otherBatchObservations: totOtherObs,
+      otherBatchObservedBy: '',
+    });
+    totalRow.font = { bold: true };
+    filenameBase = `trainer_observation_report_${dateStamp}`;
   } else if (params.reportType === 'observation-matrix') {
     const matrix = await getObservationMatrix(params.filters, params.user);
     const headers = ['AE Member (AE Name)', ...matrix.trainers.map((t) => `${t.name} (${t.email})`), 'Row Total'];

@@ -1,4 +1,4 @@
-import express, { Express } from 'express';
+import express, { type Express } from 'express';
 import { isMysqlConfigured } from './config/env.ts';
 import { ensureSchemaInitialized, testMysqlConnection } from './db/pool.ts';
 import authRoutes from './routes/authRoutes.ts';

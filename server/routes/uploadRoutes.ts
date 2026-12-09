@@ -1,4 +1,4 @@
-import express, { NextFunction, Router, Response } from 'express';
+import express, { type NextFunction, Router, type Response } from 'express';
 import crypto from 'crypto';
 import multer from 'multer';
 import path from 'path';
@@ -6,11 +6,11 @@ import mysql from 'mysql2/promise';
 import ExcelJS from 'exceljs';
 import { env } from '../config/env.ts';
 import { ensureSchemaInitialized, getPool } from '../db/pool.ts';
-import { AuthRequest, requireAuth, requireRole } from '../utils/auth.ts';
+import { type AuthRequest, requireAuth, requireRole } from '../utils/auth.ts';
 import { loadAeIdentityContext } from '../services/aeIdentityService.ts';
-import { DatasetType } from '../utils/excelHeaders.ts';
+import { type DatasetType } from '../utils/excelHeaders.ts';
 import {
-  ImportMode,
+  type ImportMode,
   confirmWorkbookImport,
   parseAndPreviewWorkbook,
   previewParsedMatrix,

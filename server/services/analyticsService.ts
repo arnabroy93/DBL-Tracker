@@ -1,8 +1,8 @@
 import mysql from 'mysql2/promise';
 import { getPool } from '../db/pool.ts';
-import { AuthUser } from '../utils/auth.ts';
+import { type AuthUser } from '../utils/auth.ts';
 import { cleanString, normalizeAeEmail, normalizeCode, normalizeEmail } from '../utils/normalize.ts';
-import { AeIdentityContext, BatchCategory, loadAeIdentityContext } from './aeIdentityService.ts';
+import { type AeIdentityContext, type BatchCategory, loadAeIdentityContext } from './aeIdentityService.ts';
 
 export interface AnalyticsFilters {
   startDate?: string | null;
@@ -286,8 +286,11 @@ export async function getFilterOptions() {
 export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthUser) {
   const pool = getPool();
   const aeCtx = await loadAeIdentityContext(pool);
-  const { whereSql, params } = buildObservationWhere(filters, user, aeCtx);
-  const { whereSql: sessWhere, params: sessParams } = buildSessionWhere(filters, aeCtx);
+  const isAeMemberUser = user.role === 'AE_MEMBER';
+  const effectiveFilters: AnalyticsFilters =
+    isAeMemberUser && !filters.aeMember ? { ...filters, aeMember: user.email } : filters;
+  const { whereSql, params } = buildObservationWhere(effectiveFilters, user, aeCtx);
+  const { whereSql: sessWhere, params: sessParams } = buildSessionWhere(effectiveFilters, aeCtx);
 
   const [kpiRows] = await pool.query<mysql.RowDataPacket[]>(
     `SELECT
@@ -303,12 +306,35 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
     params
   );
 
-  const totalAeMembersCount = aeCtx.listAllAeIdentities().length;
+  const totalAeMembersCount = isAeMemberUser ? 1 : aeCtx.listAllAeIdentities().length;
 
-  const [trainerTotalRows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT COUNT(DISTINCT normalized_email) AS total_trainers
-     FROM trainers WHERE is_active = 1 AND normalized_email IS NOT NULL`
-  );
+  let totalTrainersCount = 0;
+  if (isAeMemberUser) {
+    const trAeClause = getAeKeysClause('normalized_ae_email', user.email, aeCtx);
+    const [trainerTotalRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT COUNT(DISTINCT normalized_email) AS total_trainers
+       FROM (
+         SELECT normalized_email FROM trainers
+         WHERE is_active = 1 AND normalized_email IS NOT NULL AND ${trAeClause.sql}
+         UNION
+         SELECT normalized_email FROM ae_members
+         WHERE is_active = 1 AND normalized_email IS NOT NULL AND ${trAeClause.sql}
+         UNION
+         SELECT o.normalized_trainer_email AS normalized_email
+         FROM dbl_observations o
+         ${OBS_JOINS}
+         WHERE ${whereSql} AND o.normalized_trainer_email IS NOT NULL
+       ) ae_tr`,
+      [...trAeClause.params, ...trAeClause.params, ...params]
+    );
+    totalTrainersCount = Number(trainerTotalRows[0]?.total_trainers || 0);
+  } else {
+    const [trainerTotalRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT COUNT(DISTINCT normalized_email) AS total_trainers
+       FROM trainers WHERE is_active = 1 AND normalized_email IS NOT NULL`
+    );
+    totalTrainersCount = Number(trainerTotalRows[0]?.total_trainers || 0);
+  }
 
   const [sessionStatsRows] = await pool.query<mysql.RowDataPacket[]>(
     `SELECT
@@ -440,11 +466,104 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
     }
   }
 
+  let aeMemberDashboard: {
+    aeEmail: string;
+    aeName: string;
+    dblObservations: number;
+    nonDblObservations: number;
+    totalObservations: number;
+    pilotObservations: number;
+    controlObservations: number;
+    pilotBatchesCount: number;
+    controlBatchesCount: number;
+    nonPilotBatchesCount: number;
+  } | null = null;
+
+  if (isAeMemberUser) {
+    const aeKey = aeCtx.resolveAeKey(user.email) || normalizeAeEmail(user.email) || user.email.trim().toLowerCase();
+    const aeSummary = aeCtx.getAeBatchSummary(aeKey);
+    const totalObsForAe = Number(kpi.total_observations || 0);
+
+    const [aeObsBatchRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT
+         o.normalized_batch_code AS batch_code,
+         o.normalized_centre_code AS centre_code,
+         COUNT(*) AS obs_count
+       FROM dbl_observations o
+       ${OBS_JOINS}
+       WHERE ${whereSql}
+       GROUP BY o.normalized_batch_code, o.normalized_centre_code`,
+      params
+    );
+
+    let pilotObservations = 0;
+    let controlObservations = 0;
+    for (const row of aeObsBatchRows) {
+      const cnt = Number(row.obs_count || 0);
+      const tag = aeCtx.getBatchTag(
+        row.batch_code ? String(row.batch_code) : null,
+        row.centre_code ? String(row.centre_code) : null
+      );
+      if (tag?.isPilot) pilotObservations += cnt;
+      if (tag?.isControl) controlObservations += cnt;
+    }
+
+    const dblObservations = pilotObservations + controlObservations;
+    const nonDblObservations = Math.max(0, totalObsForAe - dblObservations);
+
+    const trAeClause = getAeKeysClause('tr.normalized_ae_email', user.email, aeCtx);
+    const amAeClause = getAeKeysClause('normalized_ae_email', user.email, aeCtx);
+    const [aeSessBatchRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT DISTINCT
+         s.normalized_batch_code AS batch_code,
+         s.normalized_centre_code AS centre_code
+       FROM scheduled_sessions s
+       LEFT JOIN trainers tr ON tr.id = s.trainer_id
+       WHERE s.is_active = 1
+         AND s.normalized_batch_code IS NOT NULL
+         AND (
+           ${trAeClause.sql}
+           OR s.normalized_trainer_email IN (
+             SELECT DISTINCT normalized_email
+             FROM ae_members
+             WHERE is_active = 1 AND normalized_email IS NOT NULL AND ${amAeClause.sql}
+           )
+         )`,
+      [...trAeClause.params, ...amAeClause.params]
+    );
+
+    const aePilotSet = new Set(aeSummary?.pilotBatchCodes || []);
+    const aeControlSet = new Set(aeSummary?.controlBatchCodes || []);
+    const nonPilotBatchSet = new Set<string>();
+
+    for (const row of [...aeObsBatchRows, ...aeSessBatchRows]) {
+      const normBatch = normalizeCode(row.batch_code);
+      if (!normBatch) continue;
+      if (aePilotSet.has(normBatch) || aeControlSet.has(normBatch)) continue;
+      const tag = aeCtx.getBatchTag(normBatch, row.centre_code ? String(row.centre_code) : null);
+      if (tag && (tag.isPilot || tag.isControl)) continue;
+      nonPilotBatchSet.add(normBatch);
+    }
+
+    aeMemberDashboard = {
+      aeEmail: aeKey,
+      aeName: aeCtx.getAeDisplayName(aeKey) || user.name,
+      dblObservations,
+      nonDblObservations,
+      totalObservations: totalObsForAe,
+      pilotObservations,
+      controlObservations,
+      pilotBatchesCount: aeSummary?.pilotBatchesCount ?? 0,
+      controlBatchesCount: aeSummary?.controlBatchesCount ?? 0,
+      nonPilotBatchesCount: nonPilotBatchSet.size,
+    };
+  }
+
   return {
     kpis: {
       totalObservations: Number(kpi.total_observations || 0),
       totalAeMembers: totalAeMembersCount,
-      totalTrainers: Number(trainerTotalRows[0]?.total_trainers || 0),
+      totalTrainers: totalTrainersCount,
       totalScheduledClasses: Number(sess.total_scheduled_classes || 0),
       matchedObservations: Number(kpi.matched_observations || 0),
       unmatchedObservations: Number(kpi.unmatched_observations || 0),
@@ -455,6 +574,7 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
       uniqueObservedSessions: uniqueObserved,
       observationCoveragePercentage: coveragePct,
     },
+    aeMemberDashboard,
     charts: {
       aeMemberObservations: Array.from(aeChartMerged.values())
         .sort((a, b) => b.observations - a.observations)
@@ -760,6 +880,11 @@ export async function getAeMemberAnalytics(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([month, observations]) => ({ month, observations }));
 
+      const pilotObservations = obsPc?.pilot ?? 0;
+      const controlObservations = obsPc?.control ?? 0;
+      const dblObservations = pilotObservations + controlObservations;
+      const nonDblObservations = Math.max(0, m.totalObservations - dblObservations);
+
       return {
         aeEmail: m.aeEmail,
         aeName: m.aeName,
@@ -778,8 +903,10 @@ export async function getAeMemberAnalytics(
           m.weightedPctCount > 0 ? Number((m.weightedPctSum / m.weightedPctCount).toFixed(2)) : null,
         pilotBatchesCount: batchSummary?.pilotBatchesCount ?? 0,
         controlBatchesCount: batchSummary?.controlBatchesCount ?? 0,
-        pilotObservations: obsPc?.pilot ?? 0,
-        controlObservations: obsPc?.control ?? 0,
+        pilotObservations,
+        controlObservations,
+        dblObservations,
+        nonDblObservations,
         trainerBreakdown: breakdownMap.get(m.aeEmail) || [],
         monthlyTrend: trend,
       };
@@ -1106,6 +1233,8 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
           controlBatchesCount: batchSummary?.controlBatchesCount ?? 0,
           pilotObservations: 0,
           controlObservations: 0,
+          dblObservations: 0,
+          nonDblObservations: 0,
           trainerBreakdown: [],
           monthlyTrend: [],
         });
@@ -1147,6 +1276,8 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
             controlBatchesCount: aeSummary.controlBatchesCount,
             pilotObservations: 0,
             controlObservations: 0,
+            dblObservations: 0,
+            nonDblObservations: 0,
             trainerBreakdown: [],
             monthlyTrend: [],
           });
@@ -1523,6 +1654,10 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
   const expectedPerAeDetailed = detailedPeriod.expectedObservations;
   const detailedRows = aeMembers.map((ae) => {
     const observationDone = ae.totalObservations;
+    const pilotObservations = ae.pilotObservations ?? 0;
+    const controlObservations = ae.controlObservations ?? 0;
+    const dblObservation = pilotObservations + controlObservations;
+    const nonDblObservation = Math.max(0, observationDone - dblObservation);
     const expectedObservation = expectedPerAeDetailed;
     const laggingBehind = Math.max(0, expectedObservation - observationDone);
     const observationPctAchieved =
@@ -1534,14 +1669,16 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
       aeName: ae.aeName,
       pilotBatchesCount: ae.pilotBatchesCount ?? 0,
       controlBatchesCount: ae.controlBatchesCount ?? 0,
-      pilotObservations: ae.pilotObservations ?? 0,
-      controlObservations: ae.controlObservations ?? 0,
+      pilotObservations,
+      controlObservations,
       calendarDays: detailedPeriod.calendarDays,
       daysExemptionHolidays: detailedPeriod.holidayDays,
       daysExemptionSatSun: detailedPeriod.weekendDays,
       totalDaysExemption: detailedPeriod.totalDaysExemption,
       workingDayConsider: detailedPeriod.workingDayConsider,
       expectedObservation,
+      dblObservation,
+      nonDblObservation,
       observationDone,
       laggingBehind,
       observationPctAchieved,
@@ -1579,110 +1716,311 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
   const pool = getPool();
   const aeCtx = await loadAeIdentityContext(pool);
   const { whereSql, params } = buildObservationWhere(filters, user, aeCtx);
-  const { whereSql: sessWhere, params: sessParams } = buildSessionWhere(filters, aeCtx);
+  const sessFilters: AnalyticsFilters =
+    user.role === 'AE_MEMBER' && !filters.aeMember
+      ? { ...filters, aeMember: user.email }
+      : filters;
+  const { whereSql: sessWhere, params: sessParams } = buildSessionWhere(sessFilters, aeCtx);
 
-  const [sessionCounts] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT s.normalized_trainer_email AS trainer_email, COUNT(*) AS scheduled_classes
-     FROM scheduled_sessions s
-     LEFT JOIN trainers tr ON tr.id = s.trainer_id
-     WHERE ${sessWhere}
-     GROUP BY s.normalized_trainer_email`,
-    sessParams
+  const [metaRows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT
+       normalized_email,
+       COALESCE(MAX(name), MAX(email), normalized_email) AS trainer_name,
+       MAX(employee_code) AS employee_code,
+       MAX(role) AS role,
+       MAX(state) AS state,
+       MAX(centre_code) AS centre_code
+     FROM (
+       SELECT normalized_email, email, name, employee_code, role, state, centre_code
+       FROM trainers
+       WHERE is_active = 1 AND normalized_email IS NOT NULL
+       UNION ALL
+       SELECT normalized_email, email, name, employee_code, role, state, centre_code
+       FROM ae_members
+       WHERE is_active = 1 AND normalized_email IS NOT NULL
+     ) tr_meta
+     GROUP BY normalized_email`
   );
-  const sessMap = new Map<string, number>();
-  for (const s of sessionCounts) {
-    if (s.trainer_email) sessMap.set(String(s.trainer_email), Number(s.scheduled_classes));
+
+  const metaMap = new Map<
+    string,
+    {
+      trainerName: string;
+      employeeCode: string | null;
+      role: string | null;
+      state: string | null;
+      centreCode: string | null;
+    }
+  >();
+  for (const m of metaRows) {
+    const email = m.normalized_email ? String(m.normalized_email) : '';
+    if (!email) continue;
+    metaMap.set(email, {
+      trainerName: m.trainer_name ? String(m.trainer_name) : email,
+      employeeCode: m.employee_code ? String(m.employee_code) : null,
+      role: m.role ? String(m.role) : null,
+      state: m.state ? String(m.state) : null,
+      centreCode: m.centre_code ? String(m.centre_code) : null,
+    });
   }
-
-  const [obsBatchRows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT DISTINCT
-       o.normalized_trainer_email AS trainer_email,
-       o.normalized_batch_code AS batch_code,
-       o.normalized_centre_code AS centre_code
-     FROM dbl_observations o
-     ${OBS_JOINS}
-     WHERE ${whereSql} AND o.normalized_batch_code IS NOT NULL`,
-    params
-  );
 
   const [sessBatchRows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT DISTINCT
+    `SELECT
        s.normalized_trainer_email AS trainer_email,
+       COALESCE(MAX(tr.name), MAX(s.trainer_email), s.normalized_trainer_email) AS trainer_name,
+       MAX(tr.employee_code) AS employee_code,
+       MAX(tr.state) AS state,
+       COALESCE(MAX(tr.centre_code), MAX(s.centre_code)) AS centre_code,
        s.normalized_batch_code AS batch_code,
-       s.normalized_centre_code AS centre_code
+       s.normalized_centre_code AS norm_centre_code,
+       COUNT(*) AS scheduled_classes,
+       SUM(CASE WHEN ${ELIGIBLE_CONDUCTED_SQL} THEN 1 ELSE 0 END) AS conducted_classes
      FROM scheduled_sessions s
      LEFT JOIN trainers tr ON tr.id = s.trainer_id
-     WHERE ${sessWhere} AND s.normalized_trainer_email IS NOT NULL AND s.normalized_batch_code IS NOT NULL`,
+     WHERE ${sessWhere} AND s.normalized_trainer_email IS NOT NULL
+     GROUP BY s.normalized_trainer_email, s.normalized_batch_code, s.normalized_centre_code`,
     sessParams
   );
 
-  const trainerBatchMap = new Map<
-    string,
-    { pilot: Set<string>; control: Set<string>; aeNames: Set<string> }
-  >();
-  for (const b of [...obsBatchRows, ...sessBatchRows]) {
-    const trEmail = b.trainer_email ? String(b.trainer_email) : '';
-    if (!trEmail) continue;
-    const tag = aeCtx.getBatchTag(
-      b.batch_code ? String(b.batch_code) : null,
-      b.centre_code ? String(b.centre_code) : null
-    );
-    if (!tag) continue;
-    if (!trainerBatchMap.has(trEmail)) {
-      trainerBatchMap.set(trEmail, { pilot: new Set(), control: new Set(), aeNames: new Set() });
-    }
-    const entry = trainerBatchMap.get(trEmail)!;
-    if (tag.isPilot) entry.pilot.add(tag.normalizedBatchCode);
-    if (tag.isControl) entry.control.add(tag.normalizedBatchCode);
-    for (const name of tag.aeNames) entry.aeNames.add(name);
-  }
-
-  const [rows] = await pool.query<mysql.RowDataPacket[]>(
+  const [obsBatchRows] = await pool.query<mysql.RowDataPacket[]>(
     `SELECT
        o.normalized_trainer_email AS trainer_email,
-       COALESCE(MAX(tr.name), o.normalized_trainer_email) AS trainer_name,
+       COALESCE(MAX(tr.name), MAX(o.trainer_email), o.normalized_trainer_email) AS trainer_name,
        MAX(tr.employee_code) AS employee_code,
-       MAX(tr.role) AS role,
-       MAX(tr.state) AS state,
+       COALESCE(MAX(tr.state), MAX(ae.state)) AS state,
        COALESCE(MAX(tr.centre_code), MAX(o.centre_code)) AS centre_code,
-       COUNT(*) AS total_observations,
-       COUNT(DISTINCT o.normalized_observer_email) AS unique_ae_observers,
-       DATE_FORMAT(MAX(o.observation_date), '%Y-%m-%d') AS last_observation_date,
-       ROUND(AVG(o.total_achieved), 2) AS avg_dbl_score,
-       ROUND(AVG(o.total_achieved_percentage), 2) AS avg_observation_pct
+       o.normalized_batch_code AS batch_code,
+       o.normalized_centre_code AS norm_centre_code,
+       COALESCE(NULLIF(o.normalized_observer_email, ''), LOWER(TRIM(o.observer_email))) AS observer_email,
+       COUNT(*) AS obs_count
      FROM dbl_observations o
      ${OBS_JOINS}
-     WHERE ${whereSql}
-     GROUP BY o.normalized_trainer_email
-     ORDER BY total_observations DESC`,
+     WHERE ${whereSql} AND o.normalized_trainer_email IS NOT NULL
+     GROUP BY
+       o.normalized_trainer_email,
+       o.normalized_batch_code,
+       o.normalized_centre_code,
+       COALESCE(NULLIF(o.normalized_observer_email, ''), LOWER(TRIM(o.observer_email)))`,
     params
   );
 
-  return rows.map((r) => {
-    const email = String(r.trainer_email);
-    const batchMeta = trainerBatchMap.get(email);
-    const categories: string[] = [];
-    if (batchMeta && batchMeta.pilot.size > 0) categories.push('Pilot');
-    if (batchMeta && batchMeta.control.size > 0) categories.push('Control');
+  // If AE Name filter is active and that AE observed a trainer on a batch whose sessions weren't aligned to that AE,
+  // include scheduled/conducted counts for those observed (trainer, batch) pairs under the same non-AE filters.
+  let extraSessRows: mysql.RowDataPacket[] = [];
+  if (sessFilters.aeMember) {
+    const existingPairKeys = new Set<string>();
+    for (const s of sessBatchRows) {
+      const te = s.trainer_email ? String(s.trainer_email) : '';
+      const bc = s.batch_code ? String(s.batch_code) : '';
+      if (te && bc) existingPairKeys.add(`${te}::${bc}`);
+    }
+    const missingPairs: Array<{ trainerEmail: string; batchCode: string }> = [];
+    const seenMissing = new Set<string>();
+    for (const o of obsBatchRows) {
+      const te = o.trainer_email ? String(o.trainer_email) : '';
+      const bc = o.batch_code ? String(o.batch_code) : '';
+      if (!te || !bc) continue;
+      const pk = `${te}::${bc}`;
+      if (!existingPairKeys.has(pk) && !seenMissing.has(pk)) {
+        seenMissing.add(pk);
+        missingPairs.push({ trainerEmail: te, batchCode: bc });
+      }
+    }
+    if (missingPairs.length > 0) {
+      const { aeMember: _ignoredAe, ...nonAeFilters } = sessFilters;
+      const { whereSql: nonAeWhere, params: nonAeParams } = buildSessionWhere(nonAeFilters, aeCtx);
+      const pairClauses = missingPairs.map(() => '(s.normalized_trainer_email = ? AND s.normalized_batch_code = ?)').join(' OR ');
+      const pairParams = missingPairs.flatMap((p) => [p.trainerEmail, p.batchCode]);
+      const [rowsExtra] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT
+           s.normalized_trainer_email AS trainer_email,
+           COALESCE(MAX(tr.name), MAX(s.trainer_email), s.normalized_trainer_email) AS trainer_name,
+           MAX(tr.employee_code) AS employee_code,
+           MAX(tr.state) AS state,
+           COALESCE(MAX(tr.centre_code), MAX(s.centre_code)) AS centre_code,
+           s.normalized_batch_code AS batch_code,
+           s.normalized_centre_code AS norm_centre_code,
+           COUNT(*) AS scheduled_classes,
+           SUM(CASE WHEN ${ELIGIBLE_CONDUCTED_SQL} THEN 1 ELSE 0 END) AS conducted_classes
+         FROM scheduled_sessions s
+         LEFT JOIN trainers tr ON tr.id = s.trainer_id
+         WHERE ${nonAeWhere} AND (${pairClauses})
+         GROUP BY s.normalized_trainer_email, s.normalized_batch_code, s.normalized_centre_code`,
+        [...nonAeParams, ...pairParams]
+      );
+      extraSessRows = rowsExtra;
+    }
+  }
+
+  interface TrainerAccum {
+    trainerEmail: string;
+    trainerName: string;
+    employeeCode: string | null;
+    state: string | null;
+    centreCode: string | null;
+    rawPilotScheduled: number;
+    rawPilotConducted: number;
+    rawPilotObsCount: number;
+    rawPilotObservers: Set<string>;
+    rawControlScheduled: number;
+    rawControlConducted: number;
+    rawControlObsCount: number;
+    rawControlObservers: Set<string>;
+    rawOtherScheduled: number;
+    rawOtherConducted: number;
+    rawOtherObsCount: number;
+    rawOtherObservers: Set<string>;
+  }
+
+  const trainerMap = new Map<string, TrainerAccum>();
+
+  const ensureTrainer = (
+    email: string,
+    rowName?: unknown,
+    rowEmpCode?: unknown,
+    rowState?: unknown,
+    rowCentre?: unknown
+  ): TrainerAccum => {
+    const meta = metaMap.get(email);
+    let entry = trainerMap.get(email);
+    if (!entry) {
+      const candidateName = cleanString(rowName);
+      entry = {
+        trainerEmail: email,
+        trainerName: meta?.trainerName || candidateName || email,
+        employeeCode: meta?.employeeCode || cleanString(rowEmpCode),
+        state: meta?.state || cleanString(rowState),
+        centreCode: meta?.centreCode || cleanString(rowCentre),
+        rawPilotScheduled: 0,
+        rawPilotConducted: 0,
+        rawPilotObsCount: 0,
+        rawPilotObservers: new Set(),
+        rawControlScheduled: 0,
+        rawControlConducted: 0,
+        rawControlObsCount: 0,
+        rawControlObservers: new Set(),
+        rawOtherScheduled: 0,
+        rawOtherConducted: 0,
+        rawOtherObsCount: 0,
+        rawOtherObservers: new Set(),
+      };
+      trainerMap.set(email, entry);
+    } else {
+      if (entry.trainerName === email && cleanString(rowName)) {
+        entry.trainerName = cleanString(rowName)!;
+      }
+      if (!entry.employeeCode && cleanString(rowEmpCode)) {
+        entry.employeeCode = cleanString(rowEmpCode);
+      }
+      if (!entry.state && cleanString(rowState)) {
+        entry.state = cleanString(rowState);
+      }
+      if (!entry.centreCode && cleanString(rowCentre)) {
+        entry.centreCode = cleanString(rowCentre);
+      }
+    }
+    return entry;
+  };
+
+  for (const s of [...sessBatchRows, ...extraSessRows]) {
+    const email = s.trainer_email ? String(s.trainer_email) : '';
+    if (!email) continue;
+    const entry = ensureTrainer(email, s.trainer_name, s.employee_code, s.state, s.centre_code);
+    const batchCode = s.batch_code ? String(s.batch_code) : null;
+    const centreCode = s.norm_centre_code ? String(s.norm_centre_code) : null;
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+    const scheduled = Number(s.scheduled_classes || 0);
+    const conducted = Number(s.conducted_classes || 0);
+
+    if (tag?.isPilot) {
+      entry.rawPilotScheduled += scheduled;
+      entry.rawPilotConducted += conducted;
+    } else if (tag?.isControl) {
+      entry.rawControlScheduled += scheduled;
+      entry.rawControlConducted += conducted;
+    } else {
+      entry.rawOtherScheduled += scheduled;
+      entry.rawOtherConducted += conducted;
+    }
+  }
+
+  for (const o of obsBatchRows) {
+    const email = o.trainer_email ? String(o.trainer_email) : '';
+    if (!email) continue;
+    const entry = ensureTrainer(email, o.trainer_name, o.employee_code, o.state, o.centre_code);
+    const batchCode = o.batch_code ? String(o.batch_code) : null;
+    const centreCode = o.norm_centre_code ? String(o.norm_centre_code) : null;
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+    const obsCount = Number(o.obs_count || 0);
+    const rawObserver = cleanString(o.observer_email);
+    const observerDisplay = rawObserver ? aeCtx.getAeDisplayName(rawObserver) || rawObserver : null;
+
+    if (tag?.isPilot) {
+      entry.rawPilotObsCount += obsCount;
+      if (observerDisplay) entry.rawPilotObservers.add(observerDisplay);
+    } else if (tag?.isControl) {
+      entry.rawControlObsCount += obsCount;
+      if (observerDisplay) entry.rawControlObservers.add(observerDisplay);
+    } else {
+      entry.rawOtherObsCount += obsCount;
+      if (observerDisplay) entry.rawOtherObservers.add(observerDisplay);
+    }
+  }
+
+  const rows = Array.from(trainerMap.values()).map((entry) => {
+    const inPilot =
+      entry.rawPilotScheduled > 0 || entry.rawPilotConducted > 0 || entry.rawPilotObsCount > 0;
+    const inControl =
+      !inPilot &&
+      (entry.rawControlScheduled > 0 || entry.rawControlConducted > 0 || entry.rawControlObsCount > 0);
+
+    const pilotBatchScheduled = inPilot ? entry.rawPilotScheduled : 0;
+    const pilotBatchConducted = inPilot ? entry.rawPilotConducted : 0;
+    const pilotBatchObservations = inPilot ? entry.rawPilotObsCount : 0;
+    const pilotBatchObservedBy = inPilot ? Array.from(entry.rawPilotObservers).sort() : [];
+
+    // If trainer already is in Pilot Batch, don't consider under Control Batch
+    const controlBatchScheduled = inControl ? entry.rawControlScheduled : 0;
+    const controlBatchConducted = inControl ? entry.rawControlConducted : 0;
+    const controlBatchObservations = inControl ? entry.rawControlObsCount : 0;
+    const controlBatchObservedBy = inControl ? Array.from(entry.rawControlObservers).sort() : [];
+
+    // If trainer already is in Pilot Batch or Control Batch, don't consider under Other Batch
+    const inOther = !inPilot && !inControl;
+    const otherBatchScheduled = inOther ? entry.rawOtherScheduled : 0;
+    const otherBatchConducted = inOther ? entry.rawOtherConducted : 0;
+    const otherBatchObservations = inOther ? entry.rawOtherObsCount : 0;
+    const otherBatchObservedBy = inOther ? Array.from(entry.rawOtherObservers).sort() : [];
+
     return {
-      trainerEmail: email,
-      trainerName: String(r.trainer_name || email),
-      employeeCode: r.employee_code ? String(r.employee_code) : null,
-      role: r.role ? String(r.role) : null,
-      state: r.state ? String(r.state) : null,
-      centreCode: r.centre_code ? String(r.centre_code) : null,
-      totalScheduledClasses: sessMap.get(email) || 0,
-      totalObservations: Number(r.total_observations),
-      uniqueAeObservers: Number(r.unique_ae_observers),
-      lastObservationDate: r.last_observation_date ? String(r.last_observation_date) : null,
-      avgDblScore: r.avg_dbl_score !== null ? Number(r.avg_dbl_score) : null,
-      avgObservationPct: r.avg_observation_pct !== null ? Number(r.avg_observation_pct) : null,
-      pilotBatchesCount: batchMeta ? batchMeta.pilot.size : 0,
-      controlBatchesCount: batchMeta ? batchMeta.control.size : 0,
-      batchCategories: categories,
-      taggedObservingAes: batchMeta ? Array.from(batchMeta.aeNames).sort() : [],
+      trainerEmail: entry.trainerEmail,
+      trainerName: entry.trainerName,
+      employeeCode: entry.employeeCode,
+      state: entry.state,
+      centreCode: entry.centreCode,
+      trainerCategory: inPilot ? ('Pilot' as const) : inControl ? ('Control' as const) : ('Other' as const),
+      pilotBatchScheduled,
+      pilotBatchConducted,
+      pilotBatchObservations,
+      pilotBatchObservedBy,
+      controlBatchScheduled,
+      controlBatchConducted,
+      controlBatchObservations,
+      controlBatchObservedBy,
+      otherBatchScheduled,
+      otherBatchConducted,
+      otherBatchObservations,
+      otherBatchObservedBy,
     };
   });
+
+  rows.sort((a, b) => {
+    const aTotal = a.pilotBatchScheduled + a.controlBatchScheduled + a.otherBatchScheduled;
+    const bTotal = b.pilotBatchScheduled + b.controlBatchScheduled + b.otherBatchScheduled;
+    return bTotal - aTotal || a.trainerName.localeCompare(b.trainerName);
+  });
+
+  return rows;
 }
 
 export async function getCentreAndStateAnalytics(filters: AnalyticsFilters, user: AuthUser) {

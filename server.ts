@@ -7,8 +7,11 @@ import { repairStoredDatesAndRematchIfNeeded } from './server/services/matchingS
 
 async function startServer() {
   const app = createApiApp();
+  const isProdRuntime =
+    process.env.npm_lifecycle_event !== 'dev' &&
+    (env.nodeEnv === 'production' || process.env.npm_lifecycle_event === 'start');
 
-  if (env.nodeEnv !== 'production') {
+  if (!isProdRuntime) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

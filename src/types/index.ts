@@ -110,6 +110,19 @@ export interface ImportSummaryResponse {
   };
 }
 
+export interface AeMemberDashboardStats {
+  aeEmail: string;
+  aeName: string;
+  dblObservations: number;
+  nonDblObservations: number;
+  totalObservations: number;
+  pilotObservations: number;
+  controlObservations: number;
+  pilotBatchesCount: number;
+  controlBatchesCount: number;
+  nonPilotBatchesCount: number;
+}
+
 export interface DashboardSummary {
   kpis: {
     totalObservations: number;
@@ -125,6 +138,7 @@ export interface DashboardSummary {
     uniqueObservedSessions: number;
     observationCoveragePercentage: number;
   };
+  aeMemberDashboard?: AeMemberDashboardStats | null;
   charts: {
     aeMemberObservations: Array<{ aeEmail: string; label: string; observations: number; matched: number; uniqueTrainers: number }>;
     trainerObservations: Array<{ trainerEmail: string; trainerName: string; observations: number; avgScorePct: number | null }>;

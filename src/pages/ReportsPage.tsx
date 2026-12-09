@@ -12,7 +12,7 @@ interface MatrixData {
 
 const REPORT_CATALOG = [
   { id: 'ae-member', title: '1. AE Member-wise DBL Observation Report', desc: 'Aggregated observation volume, unique trainers, batches, and match counts per AE Member.' },
-  { id: 'trainer', title: '2. Trainer-wise DBL Observation Report', desc: 'Scheduled classes, observations received, unique AE observers, and average DBL rubric scores.' },
+  { id: 'trainer', title: '2. Trainer Observation Report', desc: 'Trainer-wise Pilot, Control, and Other batch scheduled/conducted classes and observing AE names.' },
   { id: 'observation-matrix', title: '3. AE Member vs Trainer Matrix', desc: 'Cross-tabulated observation counts with row totals, column totals, and grand total.' },
   { id: 'centre', title: '4. Centre-wise DBL Observation Report', desc: 'Centre-level trainer coverage, scheduled classes, and observation coverage percentage.' },
   { id: 'state', title: '5. State-wise DBL Observation Report', desc: 'PAN-India state summary of AE activity, trainers observed, and class coverage.' },

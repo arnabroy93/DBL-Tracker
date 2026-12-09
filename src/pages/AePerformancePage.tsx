@@ -78,6 +78,8 @@ interface AeDetailedRow {
   totalDaysExemption: number;
   workingDayConsider: number;
   expectedObservation: number;
+  dblObservation?: number;
+  nonDblObservation?: number;
   observationDone: number;
   laggingBehind: number;
   observationPctAchieved: number;
@@ -297,9 +299,17 @@ export function AePerformancePage({
     const controlBatches = detailedRows.reduce((sum, r) => sum + (r.controlBatchesCount ?? 0), 0);
     const pilotObs = detailedRows.reduce((sum, r) => sum + (r.pilotObservations ?? 0), 0);
     const controlObs = detailedRows.reduce((sum, r) => sum + (r.controlObservations ?? 0), 0);
+    const dblObs = detailedRows.reduce(
+      (sum, r) => sum + (r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0))),
+      0
+    );
+    const nonDblObs = detailedRows.reduce((sum, r) => {
+      const dbl = r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0));
+      return sum + (r.nonDblObservation ?? Math.max(0, r.observationDone - dbl));
+    }, 0);
     const lagging = Math.max(0, expected - done);
     const pct = expected > 0 ? Number(((done / expected) * 100).toFixed(1)) : 0;
-    return { expected, done, pilotBatches, controlBatches, pilotObs, controlObs, lagging, pct };
+    return { expected, dblObs, nonDblObs, done, pilotBatches, controlBatches, pilotObs, controlObs, lagging, pct };
   }, [detailedRows]);
 
   const handleExportDetailed = async (format: 'xlsx' | 'csv' | 'pdf') => {
@@ -394,19 +404,25 @@ export function AePerformancePage({
         startY += 64;
       }
 
-      const bodyRows = detailedRows.map((r) => [
-        r.aeName !== r.aeEmail ? `${r.aeName}\n${r.aeEmail}` : r.aeName,
-        `${r.pilotBatchesCount ?? 0} / ${r.controlBatchesCount ?? 0}`,
-        String(r.calendarDays),
-        String(r.daysExemptionHolidays),
-        String(r.daysExemptionSatSun),
-        String(r.totalDaysExemption),
-        String(r.workingDayConsider),
-        String(r.expectedObservation),
-        String(r.observationDone),
-        String(r.laggingBehind),
-        `${r.observationPctAchieved}%`,
-      ]);
+      const bodyRows = detailedRows.map((r) => {
+        const dblObs = r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0));
+        const nonDblObs = r.nonDblObservation ?? Math.max(0, r.observationDone - dblObs);
+        return [
+          r.aeName !== r.aeEmail ? `${r.aeName}\n${r.aeEmail}` : r.aeName,
+          `${r.pilotBatchesCount ?? 0} / ${r.controlBatchesCount ?? 0}`,
+          String(r.calendarDays),
+          String(r.daysExemptionHolidays),
+          String(r.daysExemptionSatSun),
+          String(r.totalDaysExemption),
+          String(r.workingDayConsider),
+          String(r.expectedObservation),
+          String(dblObs),
+          String(nonDblObs),
+          String(r.observationDone),
+          String(r.laggingBehind),
+          `${r.observationPctAchieved}%`,
+        ];
+      });
 
       if (detailedPeriod && detailedRows.length > 0) {
         bodyRows.push([
@@ -418,6 +434,8 @@ export function AePerformancePage({
           String(detailedPeriod.totalDaysExemption),
           String(detailedPeriod.workingDayConsider),
           String(detailedTotals.expected),
+          String(detailedTotals.dblObs),
+          String(detailedTotals.nonDblObs),
           String(detailedTotals.done),
           String(detailedTotals.lagging),
           `${detailedTotals.pct}%`,
@@ -436,14 +454,16 @@ export function AePerformancePage({
           'Total Days Exemption',
           'Working Day Consider',
           'Expected Observation',
+          'DBL Observation',
+          'Non DBL Observation',
           'Observation Done',
           'Lagging Behind',
           'Observation % Achieved',
         ]],
         body: bodyRows,
         styles: {
-          fontSize: 7.5,
-          cellPadding: 4.5,
+          fontSize: 7,
+          cellPadding: 4,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
           lineWidth: 0.5,
@@ -453,13 +473,13 @@ export function AePerformancePage({
           fillColor: [15, 118, 110],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: 7,
+          fontSize: 6.5,
         },
         alternateRowStyles: {
           fillColor: [248, 250, 252],
         },
         columnStyles: {
-          0: { cellWidth: 140 },
+          0: { cellWidth: 120 },
           1: { halign: 'center' },
           2: { halign: 'right' },
           3: { halign: 'right' },
@@ -467,9 +487,11 @@ export function AePerformancePage({
           5: { halign: 'right' },
           6: { halign: 'right' },
           7: { halign: 'right' },
-          8: { halign: 'right', fontStyle: 'bold' },
+          8: { halign: 'right' },
           9: { halign: 'right' },
           10: { halign: 'right', fontStyle: 'bold' },
+          11: { halign: 'right' },
+          12: { halign: 'right', fontStyle: 'bold' },
         },
         didParseCell: (hookData) => {
           if (
@@ -972,116 +994,136 @@ export function AePerformancePage({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[880px] table-fixed text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-4 py-3 font-semibold">AE Name</th>
-                <th className="px-4 py-3 font-semibold text-right">Pilot / Ctrl Batches</th>
-                <th className="px-4 py-3 font-semibold text-right">Calendar Days</th>
-                <th className="px-4 py-3 font-semibold text-right">Days Exemption for Holidays</th>
-                <th className="px-4 py-3 font-semibold text-right">Days Exemption for Sat/Sun</th>
-                <th className="px-4 py-3 font-semibold text-right">Total Days Exemption</th>
-                <th className="px-4 py-3 font-semibold text-right">Working Day Consider</th>
-                <th className="px-4 py-3 font-semibold text-right">Expected Observation</th>
-                <th className="px-4 py-3 font-semibold text-right">Observation Done</th>
-                <th className="px-4 py-3 font-semibold text-right">Lagging Behind</th>
-                <th className="px-4 py-3 font-semibold text-right">Observation % Achieved</th>
+              <tr className="align-bottom">
+                <th className="w-[14%] px-2.5 py-2.5 text-[11px] leading-tight font-semibold">AE Name</th>
+                <th className="w-[8.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Pilot / Ctrl Batches</th>
+                <th className="w-[6.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Calendar Days</th>
+                <th className="w-[8%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Days Exemption for Holidays</th>
+                <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Days Exemption for Sat/Sun</th>
+                <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Total Days Exemption</th>
+                <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Working Day Consider</th>
+                <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Expected Observation</th>
+                <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">DBL Observation</th>
+                <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Non DBL Observation</th>
+                <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Observation Done</th>
+                <th className="w-[5.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Lagging Behind</th>
+                <th className="w-[7%] px-2.5 py-2.5 text-[11px] leading-tight font-semibold text-right">Observation % Achieved</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={13} className="px-4 py-8 text-center text-slate-500">
                     Loading detailed report...
                   </td>
                 </tr>
               ) : detailedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={13} className="px-4 py-8 text-center text-slate-500">
                     No AE Members found matching the active filters.
                   </td>
                 </tr>
               ) : (
-                detailedRows.map((row) => (
-                  <tr key={row.aeEmail} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5">
-                      <div className="font-semibold text-slate-900">{row.aeName}</div>
-                      {row.aeEmail && row.aeEmail !== row.aeName && (
-                        <div className="text-[11px] text-slate-500">{row.aeEmail}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      <span className="text-teal-800 font-semibold">{row.pilotBatchesCount ?? 0}P</span>
-                      {' / '}
-                      <span className="text-slate-700 font-semibold">{row.controlBatchesCount ?? 0}C</span>
-                      {((row.pilotObservations ?? 0) > 0 || (row.controlObservations ?? 0) > 0) && (
-                        <div className="text-[10px] text-slate-500">
-                          {row.pilotObservations ?? 0}P / {row.controlObservations ?? 0}C obs
+                detailedRows.map((row) => {
+                  const dblObs =
+                    row.dblObservation ?? ((row.pilotObservations ?? 0) + (row.controlObservations ?? 0));
+                  const nonDblObs =
+                    row.nonDblObservation ?? Math.max(0, row.observationDone - dblObs);
+                  return (
+                    <tr key={row.aeEmail} className="hover:bg-slate-50">
+                      <td className="px-2.5 py-2.5 min-w-0">
+                        <div className="font-semibold text-slate-900 truncate" title={row.aeName}>
+                          {row.aeName}
                         </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
-                      {row.calendarDays}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
-                      {row.daysExemptionHolidays}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
-                      {row.daysExemptionSatSun}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums font-medium text-slate-800">
-                      {row.totalDaysExemption}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums font-medium text-slate-900">
-                      {row.workingDayConsider}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700">
-                      {row.expectedObservation}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-bold tabular-nums text-teal-800">
-                      {row.observationDone}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                      <span className={row.laggingBehind > 0 ? 'font-semibold text-rose-700' : 'text-emerald-700'}>
-                        {row.laggingBehind}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-bold tabular-nums">
-                      <span
-                        className={
-                          row.observationPctAchieved >= 100
-                            ? 'text-emerald-700'
-                            : row.observationPctAchieved >= 75
-                              ? 'text-teal-800'
-                              : row.observationPctAchieved >= 50
-                                ? 'text-amber-700'
-                                : 'text-rose-700'
-                        }
-                      >
-                        {row.observationPctAchieved}%
-                      </span>
-                    </td>
-                  </tr>
-                ))
+                        {row.aeEmail && row.aeEmail !== row.aeName && (
+                          <div className="text-[10px] text-slate-500 truncate" title={row.aeEmail}>
+                            {row.aeEmail}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        <span className="text-teal-800 font-semibold">{row.pilotBatchesCount ?? 0}P</span>
+                        {' / '}
+                        <span className="text-slate-700 font-semibold">{row.controlBatchesCount ?? 0}C</span>
+                        {((row.pilotObservations ?? 0) > 0 || (row.controlObservations ?? 0) > 0) && (
+                          <div className="text-[10px] text-slate-500">
+                            {row.pilotObservations ?? 0}P / {row.controlObservations ?? 0}C obs
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                        {row.calendarDays}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                        {row.daysExemptionHolidays}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                        {row.daysExemptionSatSun}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums font-medium text-slate-800">
+                        {row.totalDaysExemption}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums font-medium text-slate-900">
+                        {row.workingDayConsider}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">
+                        {row.expectedObservation}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums font-semibold text-teal-800">
+                        {dblObs}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums font-medium text-slate-700">
+                        {nonDblObs}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono font-bold tabular-nums text-teal-800">
+                        {row.observationDone}
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                        <span className={row.laggingBehind > 0 ? 'font-semibold text-rose-700' : 'text-emerald-700'}>
+                          {row.laggingBehind}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-2.5 text-right font-mono font-bold tabular-nums">
+                        <span
+                          className={
+                            row.observationPctAchieved >= 100
+                              ? 'text-emerald-700'
+                              : row.observationPctAchieved >= 75
+                                ? 'text-teal-800'
+                                : row.observationPctAchieved >= 50
+                                  ? 'text-amber-700'
+                                  : 'text-rose-700'
+                          }
+                        >
+                          {row.observationPctAchieved}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
             {!loading && detailedRows.length > 0 && detailedPeriod && (
               <tfoot className="bg-teal-50/60 border-t-2 border-slate-200 font-bold text-slate-900">
                 <tr>
-                  <td className="px-4 py-2.5 text-teal-900">Total / Overall</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                  <td className="px-2.5 py-2.5 text-teal-900">Total / Overall</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                     {detailedTotals.pilotBatches}P / {detailedTotals.controlBatches}C
                   </td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.calendarDays}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.holidayDays}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.weekendDays}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.totalDaysExemption}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.workingDayConsider}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums">{detailedTotals.expected}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums text-teal-800">{detailedTotals.done}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums text-rose-700">{detailedTotals.lagging}</td>
-                  <td className="px-4 py-2.5 text-right font-mono tabular-nums text-teal-900">{detailedTotals.pct}%</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.calendarDays}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.holidayDays}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.weekendDays}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.totalDaysExemption}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.workingDayConsider}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedTotals.expected}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-teal-800">{detailedTotals.dblObs}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">{detailedTotals.nonDblObs}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-teal-800">{detailedTotals.done}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-rose-700">{detailedTotals.lagging}</td>
+                  <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-teal-900">{detailedTotals.pct}%</td>
                 </tr>
               </tfoot>
             )}

@@ -35,6 +35,7 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [aeFilters, setAeFilters] = useState<GlobalFilters>(EMPTY_FILTERS);
+  const [trainerFilters, setTrainerFilters] = useState<GlobalFilters>(EMPTY_FILTERS);
   const [drillCentreCode, setDrillCentreCode] = useState<string>('');
   const [filterOptions, setFilterOptions] = useState<FilterOptions>(EMPTY_OPTIONS);
   const [initializing, setInitializing] = useState(true);
@@ -101,6 +102,7 @@ export default function App() {
     setUser(null);
     setActiveSection('dashboard');
     setAeFilters(EMPTY_FILTERS);
+    setTrainerFilters(EMPTY_FILTERS);
     setDrillCentreCode('');
     await checkAuthStatus();
   };
@@ -141,6 +143,7 @@ export default function App() {
     >
       {effectiveSection === 'dashboard' && (
         <DashboardPage
+          user={user}
           filters={EMPTY_FILTERS}
           onNavigate={setActiveSection}
           canUpload={!isAeMember}
@@ -164,7 +167,13 @@ export default function App() {
           onUpdateFilters={setAeFilters}
         />
       )}
-      {!isAeMember && effectiveSection === 'trainers' && <TrainerReportPage filters={EMPTY_FILTERS} />}
+      {!isAeMember && effectiveSection === 'trainers' && (
+        <TrainerReportPage
+          filters={trainerFilters}
+          filterOptions={filterOptions}
+          onUpdateFilters={setTrainerFilters}
+        />
+      )}
       {effectiveSection === 'sessions' && <SessionMonitoringPage filters={EMPTY_FILTERS} />}
       {effectiveSection === 'centre-state' && (
         <CentreStateAnalyticsPage

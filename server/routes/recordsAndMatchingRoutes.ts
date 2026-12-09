@@ -1,13 +1,13 @@
-import { Router, Response } from 'express';
+import { Router, type Response } from 'express';
 import mysql from 'mysql2/promise';
 import { getPool, testMysqlConnection, ensureSchemaInitialized } from '../db/pool.ts';
 import { env, isMysqlConfigured } from '../config/env.ts';
-import { AuthRequest, recordAuditLog, requireAuth, requireRole } from '../utils/auth.ts';
+import { type AuthRequest, recordAuditLog, requireAuth, requireRole } from '../utils/auth.ts';
 import { cleanString, normalizeAeEmail, normalizeCode, normalizeEmail } from '../utils/normalize.ts';
-import { MatchingStatus, applyManualMatchCorrection, runMatchingEngine } from '../services/matchingService.ts';
+import { type MatchingStatus, applyManualMatchCorrection, runMatchingEngine } from '../services/matchingService.ts';
 import { loadAeIdentityContext } from '../services/aeIdentityService.ts';
 import { parseFiltersFromQuery } from '../services/analyticsService.ts';
-import { ReportType, generateReportBuffer } from '../services/reportService.ts';
+import { type ReportType, generateReportBuffer } from '../services/reportService.ts';
 
 const router = Router();
 

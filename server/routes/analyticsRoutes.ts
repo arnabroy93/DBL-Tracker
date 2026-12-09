@@ -1,5 +1,5 @@
-import { Router, Response } from 'express';
-import { AuthRequest, requireAuth, requireRole } from '../utils/auth.ts';
+import { Router, type Response } from 'express';
+import { type AuthRequest, requireAuth, requireRole } from '../utils/auth.ts';
 import {
   getAeMemberPerformanceReport,
   getCentreAndStateAnalytics,

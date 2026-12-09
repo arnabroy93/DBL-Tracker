@@ -1,5 +1,11 @@
 import mysql from 'mysql2/promise';
-import { cleanString, isValidEmail, normalizeAeEmail, normalizeCode } from '../utils/normalize.ts';
+import {
+  canonicalizeUserDisplayName,
+  cleanString,
+  isValidEmail,
+  normalizeAeEmail,
+  normalizeCode,
+} from '../utils/normalize.ts';
 
 export type BatchCategory = 'Pilot' | 'Control' | 'Pilot & Control';
 
@@ -143,6 +149,7 @@ function findUniqueFuzzyEmailMatch(
 function formatNameCase(val: string): string {
   const s = val.trim().replace(/\s+/g, ' ');
   if (!s || isValidEmail(s.toLowerCase())) return s;
+  if (s.toLowerCase() === 'arnab.roy') return 'arnab.roy';
   // If already mixed case (not all lowercase and not all uppercase), keep as uploaded
   if (s !== s.toLowerCase() && s !== s.toUpperCase()) return s;
   return s
@@ -211,9 +218,11 @@ export async function loadAeIdentityContext(
   const emailToUserName = new Map<string, string>();
 
   for (const u of userRows[0]) {
-    const email = cleanString(u.email)?.toLowerCase() ?? null;
-    const name = cleanString(u.name);
+    const rawEmail = cleanString(u.email)?.toLowerCase() ?? null;
+    const email = rawEmail ? normalizeAeEmail(rawEmail) || rawEmail : null;
     const role = String(u.role || '');
+    const canonicalName = canonicalizeUserDisplayName(email, cleanString(u.name), role);
+    const name = canonicalName || cleanString(u.name);
     if (email && isValidEmail(email)) {
       if (role === 'AE_MEMBER') {
         knownEmails.add(email);
@@ -252,8 +261,11 @@ export async function loadAeIdentityContext(
 
   // Re-index all users whose email is in knownEmails so ADMIN/AE_MANAGER names also map if they observe
   for (const u of userRows[0]) {
-    const email = cleanString(u.email)?.toLowerCase() ?? null;
-    const name = cleanString(u.name);
+    const rawEmail = cleanString(u.email)?.toLowerCase() ?? null;
+    const email = rawEmail ? normalizeAeEmail(rawEmail) || rawEmail : null;
+    const role = String(u.role || '');
+    const canonicalName = canonicalizeUserDisplayName(email, cleanString(u.name), role);
+    const name = canonicalName || cleanString(u.name);
     if (email && knownEmails.has(email) && name && !isValidEmail(name.toLowerCase())) {
       const cleanDisplay = formatNameCase(name);
       emailToUserName.set(email, cleanDisplay);
@@ -385,24 +397,35 @@ export async function loadAeIdentityContext(
     }
 
     // Prefer existing user display name or email over dotted typo usernames (e.g. "biswajit.chakroborty")
-    const isDottedUsername = Boolean(rawObservingAe && /^[^\s@]+\.[^\s@]+$/.test(rawObservingAe) && !isValidEmail(rawObservingAe.toLowerCase()));
-    const isSpacedHumanName = Boolean(rawObservingAe && /\s/.test(rawObservingAe) && !isValidEmail(rawObservingAe.toLowerCase()));
+    const canonicalBatchDisplay =
+      aeKey && isValidEmail(aeKey)
+        ? canonicalizeUserDisplayName(aeKey, rawObservingAe)
+        : rawObservingAe;
+    const isDottedUsername = Boolean(
+      canonicalBatchDisplay &&
+        /^[^\s@]+\.[^\s@]+$/.test(canonicalBatchDisplay) &&
+        !isValidEmail(canonicalBatchDisplay.toLowerCase()) &&
+        canonicalBatchDisplay.toLowerCase() !== 'arnab.roy'
+    );
+    const isSpacedHumanName = Boolean(
+      canonicalBatchDisplay && /\s/.test(canonicalBatchDisplay) && !isValidEmail(canonicalBatchDisplay.toLowerCase())
+    );
 
     if (aeKey && isValidEmail(aeKey)) {
-      if (isSpacedHumanName && !emailToUserName.has(aeKey) && !keyToDisplayName.has(aeKey)) {
-        keyToDisplayName.set(aeKey, formatNameCase(rawObservingAe));
+      if ((isSpacedHumanName || canonicalBatchDisplay.toLowerCase() === 'arnab.roy') && !emailToUserName.has(aeKey) && !keyToDisplayName.has(aeKey)) {
+        keyToDisplayName.set(aeKey, formatNameCase(canonicalBatchDisplay));
       }
-    } else if (rawObservingAe && !isValidEmail(rawObservingAe.toLowerCase()) && !isDottedUsername) {
+    } else if (canonicalBatchDisplay && !isValidEmail(canonicalBatchDisplay.toLowerCase()) && !isDottedUsername) {
       if (aeKey && !keyToDisplayName.has(aeKey)) {
-        keyToDisplayName.set(aeKey, formatNameCase(rawObservingAe));
+        keyToDisplayName.set(aeKey, formatNameCase(canonicalBatchDisplay));
       }
-    } else if (rawObservingAe && !isValidEmail(rawObservingAe.toLowerCase()) && aeKey && !isValidEmail(aeKey) && !keyToDisplayName.has(aeKey)) {
-      keyToDisplayName.set(aeKey, formatNameCase(rawObservingAe));
+    } else if (canonicalBatchDisplay && !isValidEmail(canonicalBatchDisplay.toLowerCase()) && aeKey && !isValidEmail(aeKey) && !keyToDisplayName.has(aeKey)) {
+      keyToDisplayName.set(aeKey, formatNameCase(canonicalBatchDisplay));
     }
 
     const displayAeName =
       (aeKey && keyToDisplayName.get(aeKey)) ||
-      (aeKey && isValidEmail(aeKey) ? aeKey : formatNameCase(rawObservingAe) || aeKey);
+      (aeKey && isValidEmail(aeKey) ? aeKey : formatNameCase(canonicalBatchDisplay) || aeKey);
 
     const batchCode = cleanString(r.batch_code) || '';
     const normBatch = normalizeCode(r.normalized_batch_code || batchCode) || '';

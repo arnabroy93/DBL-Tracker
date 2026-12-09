@@ -1,4 +1,4 @@
-import mysql, { Pool, PoolConnection } from 'mysql2/promise';
+import mysql, { type Pool, type PoolConnection } from 'mysql2/promise';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -136,6 +136,82 @@ const REQUIRED_SCHEMA_TABLES = [
   'upload_preview_cache',
 ];
 
+async function applyAdminNameMigration(pool: Pool): Promise<void> {
+  try {
+    let totalAffected = 0;
+
+    const [updUsers] = await pool.query<mysql.ResultSetHeader>(
+      `UPDATE users
+       SET name = 'arnab.roy'
+       WHERE (
+         LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+         OR (
+           role = 'ADMIN'
+           AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator')
+         )
+       )
+       AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy'`
+    );
+    totalAffected += updUsers.affectedRows;
+
+    const [updPilot] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE pilot_batches
+         SET observing_ae = 'arnab.roy'
+         WHERE LOWER(TRIM(COALESCE(normalized_observing_ae, ''))) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+           AND LOWER(TRIM(COALESCE(observing_ae, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy')
+           AND CAST(COALESCE(observing_ae, '') AS BINARY) <> 'arnab.roy'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updPilot.affectedRows;
+
+    const [updControl] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE control_batches
+         SET observing_ae = 'arnab.roy'
+         WHERE LOWER(TRIM(COALESCE(normalized_observing_ae, ''))) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+           AND LOWER(TRIM(COALESCE(observing_ae, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy')
+           AND CAST(COALESCE(observing_ae, '') AS BINARY) <> 'arnab.roy'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updControl.affectedRows;
+
+    const [updAe] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE ae_members
+         SET reporting_manager = 'arnab.roy'
+         WHERE LOWER(TRIM(COALESCE(normalized_ae_email, ''))) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+           AND LOWER(TRIM(COALESCE(reporting_manager, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy')
+           AND CAST(COALESCE(reporting_manager, '') AS BINARY) <> 'arnab.roy'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updAe.affectedRows;
+
+    const [updTr] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE trainers
+         SET reporting_manager = 'arnab.roy'
+         WHERE LOWER(TRIM(COALESCE(normalized_ae_email, ''))) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+           AND LOWER(TRIM(COALESCE(reporting_manager, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy')
+           AND CAST(COALESCE(reporting_manager, '') AS BINARY) <> 'arnab.roy'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updTr.affectedRows;
+
+    if (totalAffected > 0) {
+      await pool
+        .query(
+          `INSERT INTO audit_logs (user_email, user_role, action, entity_type, details_json)
+           VALUES ('system', 'ADMIN', 'ADMIN_NAME_MIGRATED_ARNAB_ROY', 'users', ?)`,
+          [JSON.stringify({ updatedRows: totalAffected })]
+        )
+        .catch(() => {});
+    }
+  } catch (err) {
+    console.warn('Admin name migration check skipped:', err instanceof Error ? err.message : err);
+  }
+}
+
 export async function ensureSchemaInitialized(): Promise<{ initialized: boolean; tablesCreated: number; error?: string }> {
   if (!isMysqlConfigured()) {
     return { initialized: false, tablesCreated: 0, error: 'MySQL is not configured.' };
@@ -152,7 +228,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
   global._schemaInitPromise = (async () => {
     const pool = getPool();
 
-    // Fast-path check: verify all tables & latest ENUM values in a single roundtrip
+    // Fast-path check: verify all tables, latest ENUM values, and live pending admin name updates in a single roundtrip
     try {
       const placeholders = REQUIRED_SCHEMA_TABLES.map(() => '?').join(', ');
       const [checkRows] = await pool.query<mysql.RowDataPacket[]>(
@@ -167,12 +243,26 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'file_upload_history'
               AND COLUMN_NAME = 'dataset_type'
               AND COLUMN_TYPE LIKE '%PILOT_BATCHES%'
-              AND COLUMN_TYPE LIKE '%CONTROL_BATCHES%') AS has_batch_enum`,
+              AND COLUMN_TYPE LIKE '%CONTROL_BATCHES%') AS has_batch_enum,
+           (SELECT COUNT(*)
+            FROM users
+            WHERE (
+              LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+              OR (
+                role = 'ADMIN'
+                AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator')
+              )
+            )
+            AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy') AS pending_admin_name_fixes`,
         REQUIRED_SCHEMA_TABLES
       );
       const tableCount = Number(checkRows[0]?.table_count || 0);
       const hasBatchEnum = Number(checkRows[0]?.has_batch_enum || 0);
+      const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
       if (tableCount >= REQUIRED_SCHEMA_TABLES.length && hasBatchEnum >= 1) {
+        if (pendingAdminNameFixes > 0) {
+          await applyAdminNameMigration(pool);
+        }
         global._schemaInitialized = true;
         return { initialized: true, tablesCreated: 0 };
       }
@@ -232,6 +322,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
           );
         }
       }
+
+      await applyAdminNameMigration(pool);
 
       global._schemaInitialized = true;
       return { initialized: true, tablesCreated };

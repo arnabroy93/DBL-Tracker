@@ -1,16 +1,16 @@
 import crypto from 'crypto';
 import zlib from 'zlib';
 import * as XLSX from 'xlsx';
-import mysql, { PoolConnection } from 'mysql2/promise';
+import mysql, { type PoolConnection } from 'mysql2/promise';
 import { ensureSchemaInitialized, getPool, withTransaction, withWriteLock } from '../db/pool.ts';
 import {
-  DatasetType,
-  HeaderValidationResult,
+  type DatasetType,
+  type HeaderValidationResult,
   getCellByHeader,
   validateHeaders,
 } from '../utils/excelHeaders.ts';
 import {
-  DateOrderHint,
+  type DateOrderHint,
   cleanString,
   inferDateOrderFromValues,
   isValidEmail,
@@ -26,7 +26,7 @@ import {
   resolveDateWithContext,
   sha256Hex,
 } from '../utils/normalize.ts';
-import { AuthUser, recordAuditLog } from '../utils/auth.ts';
+import { type AuthUser, recordAuditLog } from '../utils/auth.ts';
 import { linkOrphanSessionsToTrainers, runMatchingEngine } from './matchingService.ts';
 
 export type ImportMode = 'INCREMENTAL' | 'FULL_REFRESH';

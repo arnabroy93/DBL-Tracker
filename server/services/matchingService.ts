@@ -1,7 +1,7 @@
-import mysql, { PoolConnection } from 'mysql2/promise';
+import mysql, { type PoolConnection } from 'mysql2/promise';
 import { withTransaction, withWriteLock, getPool } from '../db/pool.ts';
 import {
-  DateOrderHint,
+  type DateOrderHint,
   inferDateOrderFromValues,
   normalizeAeEmail,
   normalizeCode,
