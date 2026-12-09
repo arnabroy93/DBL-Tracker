@@ -71,6 +71,23 @@ export function getPool(): Pool {
   return global._mysqlPool;
 }
 
+function isTransientMysqlConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  const code = String(e.code || '').toUpperCase();
+  const msg = String(e.message || '').toLowerCase();
+  return (
+    code === 'PROTOCOL_CONNECTION_LOST' ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT' ||
+    code === 'EPIPE' ||
+    msg.includes('connection lost') ||
+    msg.includes('closed state') ||
+    msg.includes('socket') ||
+    msg.includes('read econnreset')
+  );
+}
+
 export async function testMysqlConnection(): Promise<{ connected: boolean; error?: string; version?: string }> {
   if (!isMysqlConfigured()) {
     return {
@@ -79,16 +96,45 @@ export async function testMysqlConnection(): Promise<{ connected: boolean; error
     };
   }
 
-  try {
-    const pool = getPool();
-    const [rows] = await pool.query<mysql.RowDataPacket[]>('SELECT VERSION() AS version');
-    const version = rows[0]?.version ? String(rows[0].version) : 'MySQL 8+';
-    return { connected: true, version };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unable to connect to MySQL server.';
-    return { connected: false, error: message };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const pool = getPool();
+      const [rows] = await pool.query<mysql.RowDataPacket[]>('SELECT VERSION() AS version');
+      const version = rows[0]?.version ? String(rows[0].version) : 'MySQL 8+';
+      return { connected: true, version };
+    } catch (err: unknown) {
+      if (attempt === 1 && isTransientMysqlConnectionError(err)) {
+        resetPoolCache();
+        continue;
+      }
+      const message = err instanceof Error ? err.message : 'Unable to connect to MySQL server.';
+      return { connected: false, error: message };
+    }
   }
+
+  return { connected: false, error: 'Unable to connect to MySQL server.' };
 }
+
+const REQUIRED_SCHEMA_TABLES = [
+  'users',
+  'ae_members',
+  'holiday_calendar',
+  'centres',
+  'trainers',
+  'pilot_batches',
+  'control_batches',
+  'dbl_observations',
+  'scheduled_sessions',
+  'ae_alignment',
+  'file_upload_history',
+  'upload_source_headers',
+  'raw_imported_rows',
+  'data_quality_exceptions',
+  'audit_logs',
+  'upload_chunk_sessions',
+  'upload_chunk_parts',
+  'upload_preview_cache',
+];
 
 export async function ensureSchemaInitialized(): Promise<{ initialized: boolean; tablesCreated: number; error?: string }> {
   if (!isMysqlConfigured()) {
@@ -104,6 +150,36 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
   }
 
   global._schemaInitPromise = (async () => {
+    const pool = getPool();
+
+    // Fast-path check: verify all tables & latest ENUM values in a single roundtrip
+    try {
+      const placeholders = REQUIRED_SCHEMA_TABLES.map(() => '?').join(', ');
+      const [checkRows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME IN (${placeholders})) AS table_count,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'file_upload_history'
+              AND COLUMN_NAME = 'dataset_type'
+              AND COLUMN_TYPE LIKE '%PILOT_BATCHES%'
+              AND COLUMN_TYPE LIKE '%CONTROL_BATCHES%') AS has_batch_enum`,
+        REQUIRED_SCHEMA_TABLES
+      );
+      const tableCount = Number(checkRows[0]?.table_count || 0);
+      const hasBatchEnum = Number(checkRows[0]?.has_batch_enum || 0);
+      if (tableCount >= REQUIRED_SCHEMA_TABLES.length && hasBatchEnum >= 1) {
+        global._schemaInitialized = true;
+        return { initialized: true, tablesCreated: 0 };
+      }
+    } catch {
+      // Fall through to full schema initialization if fast check fails
+    }
+
     const schemaPath = resolveSchemaSqlPath();
     if (!schemaPath) {
       return { initialized: false, tablesCreated: 0, error: 'Schema file sql/schema.sql not found.' };
@@ -120,7 +196,6 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    const pool = getPool();
     const conn = await pool.getConnection();
     let tablesCreated = 0;
 

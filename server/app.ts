@@ -38,12 +38,19 @@ export function createApiApp(): Express {
     });
   });
 
-  // Lazily verify MySQL schema once per cold-started container (no-op once global._schemaInitialized is true)
-  app.use('/api', async (_req, _res, next) => {
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    if (req.path === '/health' || req.path === '/auth/status') {
+      next();
+      return;
+    }
     if (isMysqlConfigured() && !global._schemaInitialized) {
-      await ensureSchemaInitialized().catch((err) => {
-        console.warn('Lazy MySQL schema check skipped:', err instanceof Error ? err.message : err);
-      });
+      ensureSchemaInitialized()
+        .catch((err) => {
+          console.warn('Lazy MySQL schema check skipped:', err instanceof Error ? err.message : err);
+        })
+        .finally(() => next());
+      return;
     }
     next();
   });

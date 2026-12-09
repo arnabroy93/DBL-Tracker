@@ -213,10 +213,23 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
   const [showPassword, setShowPassword] = useState(false);
   const [bootstrapPasscode, setBootstrapPasscode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [retryingStatus, setRetryingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isBootstrapMode = Boolean(authStatus?.mysqlConnected && !authStatus?.hasAdminUser);
   const mysqlReady = Boolean(authStatus?.mysqlConfigured && authStatus?.mysqlConnected);
+  const isApiUnreachable = Boolean(
+    authStatus?.mysqlError?.startsWith('Unable to reach backend API server')
+  );
+
+  const handleRetryStatus = async () => {
+    setRetryingStatus(true);
+    try {
+      await onRefreshStatus();
+    } finally {
+      setRetryingStatus(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,7 +335,31 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
               </p>
             </div>
 
-            {!mysqlReady && (
+            {!mysqlReady && isApiUnreachable && (
+              <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-sm space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-xs">Backend API Server Unreachable</p>
+                    <p className="text-xs text-amber-800 mt-1">
+                      {authStatus?.mysqlError ||
+                        'The application could not reach the backend API server. If the server is starting up, click Retry Connection.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={retryingStatus}
+                  onClick={handleRetryStatus}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:text-teal-900 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${retryingStatus ? 'animate-spin' : ''}`} />
+                  <span>{retryingStatus ? 'Checking Connection...' : 'Retry Connection'}</span>
+                </button>
+              </div>
+            )}
+
+            {!mysqlReady && !isApiUnreachable && (
               <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-sm space-y-3">
                 <div className="flex items-start gap-2.5">
                   <Database className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -343,11 +380,12 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
                 </div>
                 <button
                   type="button"
-                  onClick={onRefreshStatus}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:text-teal-900 cursor-pointer"
+                  disabled={retryingStatus}
+                  onClick={handleRetryStatus}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:text-teal-900 disabled:opacity-60 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Retry MySQL Connection</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${retryingStatus ? 'animate-spin' : ''}`} />
+                  <span>{retryingStatus ? 'Checking MySQL...' : 'Retry MySQL Connection'}</span>
                 </button>
               </div>
             )}

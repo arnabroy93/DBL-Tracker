@@ -69,9 +69,10 @@ router.get('/auth/status', async (_req: Request, res: Response) => {
       bootstrapPasscodeConfigured: Boolean(env.adminBootstrapPasscode),
     });
   } catch (err: unknown) {
-    res.status(500).json({
+    res.json({
       mysqlConfigured: true,
       mysqlConnected: false,
+      mysqlVersion: connCheck.version,
       mysqlError: err instanceof Error ? err.message : 'Database query failed.',
       hasAdminUser: false,
       bootstrapPasscodeConfigured: Boolean(env.adminBootstrapPasscode),

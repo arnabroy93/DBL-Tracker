@@ -40,14 +40,30 @@ export default function App() {
   const [initializing, setInitializing] = useState(true);
 
   const checkAuthStatus = async () => {
+    const retryDelays = [0, 800, 1600];
+    let lastError: unknown = null;
+
     try {
-      const status = await apiFetch<AuthStatusResponse>('/api/auth/status');
-      setAuthStatus(status);
-    } catch {
+      for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+        if (retryDelays[attempt] > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        }
+        try {
+          const status = await apiFetch<AuthStatusResponse>('/api/auth/status');
+          setAuthStatus(status);
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      const detail = lastError instanceof Error ? lastError.message : '';
       setAuthStatus({
         mysqlConfigured: false,
         mysqlConnected: false,
-        mysqlError: 'Unable to reach backend API server.',
+        mysqlError: detail
+          ? `Unable to reach backend API server (${detail}).`
+          : 'Unable to reach backend API server.',
         hasAdminUser: false,
         bootstrapPasscodeConfigured: false,
       });

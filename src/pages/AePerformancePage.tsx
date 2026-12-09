@@ -96,7 +96,15 @@ interface AeDetailedPeriod {
   holidaysMatched: Array<{ date: string; name: string }>;
 }
 
-type TimelinePreset = 'all' | 'this-week' | 'last-week' | 'this-month' | 'custom';
+type TimelinePreset =
+  | 'all'
+  | 'last-7-days'
+  | 'last-15-days'
+  | 'last-30-days'
+  | 'this-week'
+  | 'last-week'
+  | 'this-month'
+  | 'custom';
 
 function formatLocalYmd(date: Date): string {
   const y = date.getFullYear();
@@ -108,6 +116,15 @@ function formatLocalYmd(date: Date): string {
 function getTimelineRange(preset: Exclude<TimelinePreset, 'all' | 'custom'>): { startDate: string; endDate: string } {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (preset === 'last-7-days' || preset === 'last-15-days' || preset === 'last-30-days') {
+    const days = preset === 'last-7-days' ? 7 : preset === 'last-15-days' ? 15 : 30;
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1));
+    return {
+      startDate: formatLocalYmd(start),
+      endDate: formatLocalYmd(today),
+    };
+  }
 
   if (preset === 'this-week' || preset === 'last-week') {
     const dow = today.getDay(); // 0=Sun, 1=Mon..6=Sat
@@ -156,6 +173,9 @@ export function AePerformancePage({
   const [exportingFormat, setExportingFormat] = useState<'xlsx' | 'csv' | 'pdf' | null>(null);
   const [exportingDetailedFormat, setExportingDetailedFormat] = useState<'xlsx' | 'csv' | 'pdf' | null>(null);
 
+  const last7DaysRange = useMemo(() => getTimelineRange('last-7-days'), []);
+  const last15DaysRange = useMemo(() => getTimelineRange('last-15-days'), []);
+  const last30DaysRange = useMemo(() => getTimelineRange('last-30-days'), []);
   const thisWeekRange = useMemo(() => getTimelineRange('this-week'), []);
   const lastWeekRange = useMemo(() => getTimelineRange('last-week'), []);
   const thisMonthRange = useMemo(() => getTimelineRange('this-month'), []);
@@ -163,6 +183,15 @@ export function AePerformancePage({
   const activePreset: TimelinePreset = useMemo(() => {
     if (!filters.startDate && !filters.endDate && !filters.month && !filters.year) {
       return 'all';
+    }
+    if (filters.startDate === last7DaysRange.startDate && filters.endDate === last7DaysRange.endDate) {
+      return 'last-7-days';
+    }
+    if (filters.startDate === last15DaysRange.startDate && filters.endDate === last15DaysRange.endDate) {
+      return 'last-15-days';
+    }
+    if (filters.startDate === last30DaysRange.startDate && filters.endDate === last30DaysRange.endDate) {
+      return 'last-30-days';
     }
     if (filters.startDate === thisWeekRange.startDate && filters.endDate === thisWeekRange.endDate) {
       return 'this-week';
@@ -174,7 +203,18 @@ export function AePerformancePage({
       return 'this-month';
     }
     return 'custom';
-  }, [filters.startDate, filters.endDate, filters.month, filters.year, thisWeekRange, lastWeekRange, thisMonthRange]);
+  }, [
+    filters.startDate,
+    filters.endDate,
+    filters.month,
+    filters.year,
+    last7DaysRange,
+    last15DaysRange,
+    last30DaysRange,
+    thisWeekRange,
+    lastWeekRange,
+    thisMonthRange,
+  ]);
 
   useEffect(() => {
     setLoading(true);
@@ -225,7 +265,7 @@ export function AePerformancePage({
     }
   };
 
-  const applyTimelinePreset = (preset: 'all' | 'this-week' | 'last-week' | 'this-month') => {
+  const applyTimelinePreset = (preset: Exclude<TimelinePreset, 'custom'>) => {
     if (preset === 'all') {
       onUpdateFilters({
         ...filters,
@@ -664,6 +704,9 @@ export function AePerformancePage({
             {(
               [
                 { id: 'all', label: 'All Dates' },
+                { id: 'last-7-days', label: 'Last 7 Days' },
+                { id: 'last-15-days', label: 'Last 15 Days' },
+                { id: 'last-30-days', label: 'Last 30 Days' },
                 { id: 'this-week', label: 'This Week' },
                 { id: 'last-week', label: 'Last Week' },
                 { id: 'this-month', label: 'This Month' },
