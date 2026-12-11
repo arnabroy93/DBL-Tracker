@@ -89,9 +89,9 @@ export function CentreStateAnalyticsPage({
           )}
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[65vh]">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
               <tr>
                 <th className="px-3 py-3 font-semibold">State</th>
                 <th className="px-3 py-3 font-semibold text-right">Centres</th>
@@ -161,9 +161,9 @@ export function CentreStateAnalyticsPage({
           <span className="text-xs font-mono text-slate-600 tabular-nums">{displayedCentres.length} centres</span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[68vh]">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
               <tr>
                 <th className="px-3 py-3 font-semibold">Centre Code</th>
                 <th className="px-3 py-3 font-semibold">State</th>

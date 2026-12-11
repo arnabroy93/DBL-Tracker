@@ -47,7 +47,7 @@ router.get('/analytics/ae-members', requireAuth, async (req: AuthRequest, res: R
   }
 });
 
-router.get('/analytics/trainers', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (req: AuthRequest, res: Response) => {
+router.get('/analytics/trainers', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user) return;
     const filters = parseFiltersFromQuery(req.query as Record<string, unknown>);
@@ -59,7 +59,7 @@ router.get('/analytics/trainers', requireAuth, requireRole(['ADMIN', 'AE_MANAGER
   }
 });
 
-router.get('/analytics/centres', requireAuth, async (req: AuthRequest, res: Response) => {
+router.get('/analytics/centres', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user) return;
     const filters = parseFiltersFromQuery(req.query as Record<string, unknown>);
@@ -71,7 +71,7 @@ router.get('/analytics/centres', requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-router.get('/analytics/states', requireAuth, async (req: AuthRequest, res: Response) => {
+router.get('/analytics/states', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user) return;
     const filters = parseFiltersFromQuery(req.query as Record<string, unknown>);
@@ -107,7 +107,7 @@ router.get('/analytics/observation-matrix', requireAuth, requireRole(['ADMIN', '
   }
 });
 
-router.get('/sessions/monitoring', requireAuth, async (req: AuthRequest, res: Response) => {
+router.get('/sessions/monitoring', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (req: AuthRequest, res: Response) => {
   try {
     const filters = parseFiltersFromQuery(req.query as Record<string, unknown>);
     const page = Math.max(1, Number(req.query.page || 1));

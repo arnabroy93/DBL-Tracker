@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Database, Lock, RefreshCw, ShieldCheck, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { AuthStatusResponse, AuthUser } from '../types/index.ts';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
-import { DiscoveryLogo } from './DiscoveryLogo.tsx';
+import { DblLensLogo } from './DblLensLogo.tsx';
 
 interface LoginViewProps {
   authStatus: AuthStatusResponse | null;
@@ -270,50 +270,63 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
 
       <div className="relative z-10 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         {/* Left Editorial Brand Showcase */}
-        <section className="lg:col-span-7 text-white space-y-8 py-2 lg:pr-6">
-          <DiscoveryLogo variant="dark" size="lg" />
+        <section className="lg:col-span-7 text-white space-y-7 py-2 lg:pr-6">
+          <DblLensLogo
+            variant="dark"
+            size="lg"
+            subtitle="DBL & Task Management · Anudip Foundation"
+          />
 
-          <div className="space-y-4 max-w-xl">
+          <div className="space-y-3.5 max-w-xl">
             <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] font-bold tracking-tight leading-[1.15] text-balance text-white">
-              Academic Excellence &amp; Discovery-Based Learning Intelligence
+              DBL Lens: Observation Intelligence &amp; Daily Task Management
             </h1>
             <p className="text-sm sm:text-base text-slate-200/85 leading-relaxed">
-              Centralized classroom observation tracking, session reconciliation, and Academic Excellence target governance across Anudip Foundation training centres.
+              Unified workspace for Anudip Foundation&apos;s Academic Excellence team — bringing together Discovery-Based Learning classroom evaluations, scheduled class verification, and daily AE task planning with Gmail completion reporting.
             </p>
           </div>
 
-          <div className="max-w-lg divide-y divide-white/10 border-y border-white/10">
-            <div className="py-3.5 flex items-baseline gap-4">
+          <div className="max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 divide-y sm:divide-y-0 border-y border-white/10">
+            <div className="py-4 flex items-baseline gap-3.5 sm:border-b sm:border-white/10">
               <span className="font-mono text-xs text-amber-300/90 tabular-nums shrink-0">01.</span>
               <div>
-                <div className="text-sm font-semibold text-white">AE Observation Performance</div>
-                <div className="text-xs text-slate-300/80 mt-0.5">
-                  Dynamic date-range targets with weekend and official holiday exemptions
+                <div className="text-sm font-semibold text-white">DBL Observation Performance</div>
+                <div className="text-xs text-slate-300/80 mt-1 leading-relaxed">
+                  Track Pilot, Control, and Other batch observations with date-range targets and holiday exemptions.
                 </div>
               </div>
             </div>
-            <div className="py-3.5 flex items-baseline gap-4">
+            <div className="py-4 flex items-baseline gap-3.5 sm:border-b sm:border-white/10">
               <span className="font-mono text-xs text-teal-300/90 tabular-nums shrink-0">02.</span>
               <div>
-                <div className="text-sm font-semibold text-white">Session &amp; Class Monitoring</div>
-                <div className="text-xs text-slate-300/80 mt-0.5">
-                  Reconciles scheduled trainer classes against recorded DBL rubric observations
+                <div className="text-sm font-semibold text-white">Daily Task Management</div>
+                <div className="text-xs text-slate-300/80 mt-1 leading-relaxed">
+                  Plan Observations, Backup Observations, Meetings, Trainings, and Interviews with time-conflict alerts.
                 </div>
               </div>
             </div>
-            <div className="py-3.5 flex items-baseline gap-4">
+            <div className="py-4 flex items-baseline gap-3.5">
               <span className="font-mono text-xs text-teal-300/90 tabular-nums shrink-0">03.</span>
               <div>
-                <div className="text-sm font-semibold text-white">State &amp; Centre Analytics</div>
-                <div className="text-xs text-slate-300/80 mt-0.5">
-                  Real-time PAN India coverage metrics with Excel, CSV, and PDF reporting
+                <div className="text-sm font-semibold text-white">Session &amp; Class Monitoring</div>
+                <div className="text-xs text-slate-300/80 mt-1 leading-relaxed">
+                  Reconcile scheduled trainer sessions with recorded DBL rubric observations across centres and states.
+                </div>
+              </div>
+            </div>
+            <div className="py-4 flex items-baseline gap-3.5">
+              <span className="font-mono text-xs text-amber-300/90 tabular-nums shrink-0">04.</span>
+              <div>
+                <div className="text-sm font-semibold text-white">Gmail Thread Task Reports</div>
+                <div className="text-xs text-slate-300/80 mt-1 leading-relaxed">
+                  Send morning plans and same-thread Completion Replies with separated Additional Activity tables.
                 </div>
               </div>
             </div>
           </div>
 
           <p className="text-xs text-slate-300/70">
-            Anudip Foundation · Academic Excellence Portal
+            Anudip Foundation · DBL &amp; Task Intelligence Portal
           </p>
         </section>
 
@@ -321,17 +334,17 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
         <section className="lg:col-span-5 w-full max-w-md mx-auto lg:ml-auto">
           <div className="bg-white/95 backdrop-blur-md border border-white/25 rounded-2xl shadow-2xl p-6 sm:p-8">
             <div className="pb-5 mb-6 border-b border-slate-200/80 flex items-center justify-between gap-4">
-              <DiscoveryLogo variant="light" size="sm" />
+              <DblLensLogo variant="light" size="sm" subtitle="Academic Excellence & Task Portal" />
             </div>
 
             <div className="mb-5">
               <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-                {isBootstrapMode ? 'Initialize Administrator Account' : 'Sign in to your account'}
+                {isBootstrapMode ? 'Initialize Administrator Account' : 'Sign in to DBL Lens'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
                 {isBootstrapMode
                   ? 'Create the initial system administrator account to configure the portal.'
-                  : 'Enter your Anudip Foundation credentials to access DBL TRACKER.'}
+                  : 'Enter your Anudip Foundation credentials to access DBL analytics and Task Management.'}
               </p>
             </div>
 
@@ -492,7 +505,7 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
                     ? 'Authenticating...'
                     : isBootstrapMode
                       ? 'Create Administrator & Enter Platform'
-                      : 'Sign In to DBL TRACKER'}
+                      : 'Sign In to DBL Lens'}
                 </span>
               </button>
             </form>

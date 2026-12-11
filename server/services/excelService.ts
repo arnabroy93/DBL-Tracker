@@ -167,6 +167,58 @@ interface DateParseContext {
   submissionDateOrder: DateOrderHint;
   slotDateOrder: DateOrderHint;
   dojDateOrder: DateOrderHint;
+  trackingDateOrders?: Record<string, DateOrderHint>;
+  percentFormattedHeaders?: Set<string>;
+}
+
+const PLACEHOLDER_NA_REGEX = /^(na|n\/a|nil|null|-|--|tbd|not applicable|none)$/i;
+
+function parseTrackingDate(
+  val: unknown,
+  preferredOrder: DateOrderHint,
+  date1904: boolean
+): { isoDate: string | null; original: string | null } {
+  const cleaned = cleanString(val);
+  if (!cleaned || PLACEHOLDER_NA_REGEX.test(cleaned)) {
+    return { isoDate: null, original: null };
+  }
+  const parsed = parseFlexibleDate(val, { preferredOrder, date1904 });
+  return {
+    isoDate: parsed.valid ? parsed.isoDate : null,
+    original: truncateStr(parsed.original || cleaned, 100),
+  };
+}
+
+function parseTrackingPct(
+  val: unknown,
+  isExcelPercentFormat: boolean
+): { pct: number | null; raw: string | null } {
+  if (val === undefined || val === null) {
+    return { pct: null, raw: null };
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { pct: null, raw: null };
+    const scaled = isExcelPercentFormat && val >= -1 && val <= 1.5 ? val * 100 : val;
+    const rounded = Number(scaled.toFixed(2));
+    return {
+      pct: rounded >= -999.99 && rounded <= 999.99 ? rounded : null,
+      raw: truncateStr(isExcelPercentFormat ? `${rounded}%` : String(val), 100),
+    };
+  }
+  const s = cleanString(val);
+  if (!s || PLACEHOLDER_NA_REGEX.test(s)) {
+    return { pct: null, raw: null };
+  }
+  const stripped = s.replace(/%/g, '').replace(/,/g, '').trim();
+  const num = Number(stripped);
+  if (Number.isFinite(num)) {
+    const rounded = Number(num.toFixed(2));
+    return {
+      pct: rounded >= -999.99 && rounded <= 999.99 ? rounded : null,
+      raw: truncateStr(s, 100),
+    };
+  }
+  return { pct: null, raw: truncateStr(s, 100) };
 }
 
 function evaluateRow(
@@ -425,6 +477,176 @@ function evaluateRow(
     };
   }
 
+  if (datasetType === 'AE_TRACKING') {
+    const centreCode = cleanString(getCellByHeader(rawObj, headerLookup, 'Center Code', ['Centre Code']));
+    const normCentre = normalizeCode(centreCode);
+    const funderName = cleanString(getCellByHeader(rawObj, headerLookup, 'Funder Name'));
+    const programName = cleanString(getCellByHeader(rawObj, headerLookup, 'Programname', ['Program Name']));
+    const assignedTrainers = cleanString(getCellByHeader(rawObj, headerLookup, 'Assigned Trainers', ['Assigned Trainer']));
+    const assignedAe = cleanString(getCellByHeader(rawObj, headerLookup, 'Assigned AE'));
+    const normAssignedAe = normalizeAeEmail(assignedAe);
+    const rmShZh = cleanString(getCellByHeader(rawObj, headerLookup, 'RM / SH / ZH', ['RM/SH/ZH']));
+    const batchCode = cleanString(getCellByHeader(rawObj, headerLookup, 'Batch Code'));
+    const normBatch = normalizeCode(batchCode);
+    const courseCode = cleanString(getCellByHeader(rawObj, headerLookup, 'Course Code'));
+
+    const dOrders = dateContext.trackingDateOrders || {};
+    const batchStartDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Batch Start Date'),
+      dOrders['Batch Start Date'] || 'DMY',
+      dateContext.date1904
+    );
+    const batchInitialStartDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Batch Initial Start Date'),
+      dOrders['Batch Initial Start Date'] || 'DMY',
+      dateContext.date1904
+    );
+    const batchInitialEndDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Batch Initial End Date'),
+      dOrders['Batch Initial End Date'] || 'DMY',
+      dateContext.date1904
+    );
+    const batchEndDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Batch End Date'),
+      dOrders['Batch End Date'] || 'DMY',
+      dateContext.date1904
+    );
+    const batchActualEndDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Batch Actual End Date'),
+      dOrders['Batch Actual End Date'] || 'DMY',
+      dateContext.date1904
+    );
+
+    const batchStatus = cleanString(getCellByHeader(rawObj, headerLookup, 'Batch Status'));
+    const batchValidationStatus = cleanString(getCellByHeader(rawObj, headerLookup, 'Batch Validation Status'));
+    const studentCode = cleanString(getCellByHeader(rawObj, headerLookup, 'Student Code'));
+    const enrollmentStatus = cleanString(getCellByHeader(rawObj, headerLookup, 'Enrollment Status'));
+    const dropoutModified = cleanString(getCellByHeader(rawObj, headerLookup, 'Dropout(modified)', ['Dropout (modified)']));
+    const emailVerificationStatus = cleanString(getCellByHeader(rawObj, headerLookup, 'Email verification status'));
+    const finalExamMarks = cleanString(getCellByHeader(rawObj, headerLookup, 'Final Exam Marks'));
+    const placementType = cleanString(getCellByHeader(rawObj, headerLookup, 'Placement Type'));
+
+    const joiningDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Joining Date'),
+      dOrders['Joining Date'] || 'DMY',
+      dateContext.date1904
+    );
+    const examScheduleDate = parseTrackingDate(
+      getCellByHeader(rawObj, headerLookup, 'Exam Schedule Date'),
+      dOrders['Exam Schedule Date'] || 'DMY',
+      dateContext.date1904
+    );
+
+    const pctHeaders = dateContext.percentFormattedHeaders || new Set<string>();
+    const iltCompletion = parseTrackingPct(
+      getCellByHeader(rawObj, headerLookup, 'ILT completion%', ['ILT completion %']),
+      pctHeaders.has('ilt completion%') || pctHeaders.has('ilt completion %')
+    );
+    const iltAsOnJoiningDate = cleanString(
+      getCellByHeader(rawObj, headerLookup, 'ILT_as_on_Joining_Date', ['ILT as on Joining Date'])
+    );
+    const fmClassCompletion = parseTrackingPct(
+      getCellByHeader(rawObj, headerLookup, 'FM Class Completion % (Running)'),
+      pctHeaders.has('fm class completion % (running)')
+    );
+    const runningAttendance = parseTrackingPct(
+      getCellByHeader(rawObj, headerLookup, 'Running Attendance %'),
+      pctHeaders.has('running attendance %')
+    );
+    const beneficiaryClassAttendance = parseTrackingPct(
+      getCellByHeader(rawObj, headerLookup, 'Beneficiary Class Attendance %'),
+      pctHeaders.has('beneficiary class attendance %')
+    );
+
+    const exceptionIncompleteAttendance = cleanString(
+      getCellByHeader(rawObj, headerLookup, 'Exception taken Incomplete Attendance')
+    );
+    const exceptionIncompleteModule = cleanString(
+      getCellByHeader(rawObj, headerLookup, 'Exception Taken Incomplete Module')
+    );
+    const validationStatusStudentWise = cleanString(
+      getCellByHeader(rawObj, headerLookup, 'Validation Status Student wise')
+    );
+    const validationDoneBy = cleanString(getCellByHeader(rawObj, headerLookup, 'Validation done by'));
+    const specialCase = cleanString(getCellByHeader(rawObj, headerLookup, 'Special Case'));
+
+    if (!normBatch) {
+      errors.push('Missing Batch Code');
+    }
+
+    const fingerprint = buildRowFingerprint('AE_TRACKING', [
+      normCentre,
+      normBatch,
+      courseCode,
+      studentCode,
+      assignedTrainers,
+      normAssignedAe,
+      batchStartDate.isoDate || batchStartDate.original,
+      batchStatus,
+      enrollmentStatus,
+      dropoutModified,
+      validationStatusStudentWise,
+      joiningDate.isoDate || joiningDate.original,
+    ]);
+
+    return {
+      rowNumber,
+      rawJson: rawObj,
+      fingerprint,
+      status: errors.length > 0 ? 'INVALID' : 'VALID',
+      reason: errors.length > 0 ? errors.join('; ') : null,
+      normalized: {
+        centre_code: truncateStr(centreCode, 100),
+        normalized_centre_code: truncateStr(normCentre, 100),
+        funder_name: truncateStr(funderName, 191),
+        program_name: truncateStr(programName, 255),
+        assigned_trainers: truncateStr(assignedTrainers, 255),
+        assigned_ae: truncateStr(assignedAe, 191),
+        normalized_assigned_ae: truncateStr(normAssignedAe, 191),
+        rm_sh_zh: truncateStr(rmShZh, 191),
+        batch_code: truncateStr(batchCode, 150),
+        normalized_batch_code: truncateStr(normBatch, 150),
+        course_code: truncateStr(courseCode, 150),
+        batch_start_date: batchStartDate.isoDate,
+        original_batch_start_date: batchStartDate.original,
+        batch_initial_start_date: batchInitialStartDate.isoDate,
+        original_batch_initial_start_date: batchInitialStartDate.original,
+        batch_initial_end_date: batchInitialEndDate.isoDate,
+        original_batch_initial_end_date: batchInitialEndDate.original,
+        batch_end_date: batchEndDate.isoDate,
+        original_batch_end_date: batchEndDate.original,
+        batch_actual_end_date: batchActualEndDate.isoDate,
+        original_batch_actual_end_date: batchActualEndDate.original,
+        batch_status: truncateStr(batchStatus, 150),
+        batch_validation_status: truncateStr(batchValidationStatus, 150),
+        student_code: truncateStr(studentCode, 150),
+        enrollment_status: truncateStr(enrollmentStatus, 150),
+        dropout_modified: truncateStr(dropoutModified, 150),
+        email_verification_status: truncateStr(emailVerificationStatus, 150),
+        final_exam_marks: truncateStr(finalExamMarks, 100),
+        placement_type: truncateStr(placementType, 150),
+        joining_date: joiningDate.isoDate,
+        original_joining_date: joiningDate.original,
+        exam_schedule_date: examScheduleDate.isoDate,
+        original_exam_schedule_date: examScheduleDate.original,
+        ilt_completion_pct: iltCompletion.pct,
+        ilt_completion_raw: iltCompletion.raw,
+        ilt_as_on_joining_date: truncateStr(iltAsOnJoiningDate, 100),
+        fm_class_completion_pct: fmClassCompletion.pct,
+        fm_class_completion_raw: fmClassCompletion.raw,
+        running_attendance_pct: runningAttendance.pct,
+        running_attendance_raw: runningAttendance.raw,
+        beneficiary_class_attendance_pct: beneficiaryClassAttendance.pct,
+        beneficiary_class_attendance_raw: beneficiaryClassAttendance.raw,
+        exception_incomplete_attendance: truncateStr(exceptionIncompleteAttendance, 255),
+        exception_incomplete_module: truncateStr(exceptionIncompleteModule, 255),
+        validation_status_student_wise: truncateStr(validationStatusStudentWise, 150),
+        validation_done_by: truncateStr(validationDoneBy, 191),
+        special_case: specialCase,
+      },
+    };
+  }
+
   // AE_ALIGNMENT
   const trainerName = cleanString(getCellByHeader(rawObj, headerLookup, "Trainer's Name"));
   const rawTrainerEmail = cleanString(getCellByHeader(rawObj, headerLookup, "Trainer's Email id"));
@@ -599,6 +821,16 @@ async function evaluateAndCachePreview(params: {
     return inferred;
   };
 
+  const percentFormattedHeaders = new Set<string>();
+  if (params.columnNumberFormats) {
+    for (let c = 0; c < originalHeaders.length; c++) {
+      const nfs = params.columnNumberFormats[c];
+      if (nfs && nfs.some((z) => z.includes('%'))) {
+        percentFormattedHeaders.add(normalizeHeaderKey(originalHeaders[c]));
+      }
+    }
+  }
+
   const dateContext: DateParseContext = {
     date1904: params.date1904,
     observationDateOrder:
@@ -609,6 +841,19 @@ async function evaluateAndCachePreview(params: {
       params.datasetType === 'SESSION_SCHEDULED' ? inferHeaderColumnDateOrder('Slot Date') : 'DMY',
     dojDateOrder:
       params.datasetType === 'AE_ALIGNMENT' ? inferHeaderColumnDateOrder('DOJ') : 'DMY',
+    trackingDateOrders:
+      params.datasetType === 'AE_TRACKING'
+        ? {
+            'Batch Start Date': inferHeaderColumnDateOrder('Batch Start Date'),
+            'Batch Initial Start Date': inferHeaderColumnDateOrder('Batch Initial Start Date'),
+            'Batch Initial End Date': inferHeaderColumnDateOrder('Batch Initial End Date'),
+            'Batch End Date': inferHeaderColumnDateOrder('Batch End Date'),
+            'Batch Actual End Date': inferHeaderColumnDateOrder('Batch Actual End Date'),
+            'Joining Date': inferHeaderColumnDateOrder('Joining Date'),
+            'Exam Schedule Date': inferHeaderColumnDateOrder('Exam Schedule Date'),
+          }
+        : undefined,
+    percentFormattedHeaders,
   };
 
   const evaluatedRows: ParsedRowEvaluation[] = [];
@@ -641,7 +886,11 @@ async function evaluateAndCachePreview(params: {
 
   // Check existing active records in MySQL for duplicate detection
   params.onProgress?.('Checking existing records in MySQL...', 80);
-  if (params.datasetType === 'PILOT_BATCHES' || params.datasetType === 'CONTROL_BATCHES') {
+  if (
+    params.datasetType === 'PILOT_BATCHES' ||
+    params.datasetType === 'CONTROL_BATCHES' ||
+    params.datasetType === 'AE_TRACKING'
+  ) {
     await ensureSchemaInitialized();
   }
   const pool = getPool();
@@ -651,6 +900,7 @@ async function evaluateAndCachePreview(params: {
     AE_ALIGNMENT: 'ae_members',
     PILOT_BATCHES: 'pilot_batches',
     CONTROL_BATCHES: 'control_batches',
+    AE_TRACKING: 'ae_tracking_sheet',
   };
   const targetTable = tableMap[params.datasetType];
   const validFingerprints = evaluatedRows
@@ -896,7 +1146,11 @@ export async function confirmWorkbookImport(params: {
   onProgress?: (stage: string, progressPct: number) => void;
 }) {
   const cached = await validatePreviewReadyForConfirm(params);
-  if (cached.datasetType === 'PILOT_BATCHES' || cached.datasetType === 'CONTROL_BATCHES') {
+  if (
+    cached.datasetType === 'PILOT_BATCHES' ||
+    cached.datasetType === 'CONTROL_BATCHES' ||
+    cached.datasetType === 'AE_TRACKING'
+  ) {
     await ensureSchemaInitialized();
   }
 
@@ -907,6 +1161,7 @@ export async function confirmWorkbookImport(params: {
     AE_ALIGNMENT: 'ae_members',
     PILOT_BATCHES: 'pilot_batches',
     CONTROL_BATCHES: 'control_batches',
+    AE_TRACKING: 'ae_tracking_sheet',
   };
 
   inFlightPreviews.add(params.previewId);
@@ -929,6 +1184,8 @@ export async function confirmWorkbookImport(params: {
         await conn.query(`UPDATE pilot_batches SET is_active = 0 WHERE is_active = 1`);
       } else if (cached.datasetType === 'CONTROL_BATCHES') {
         await conn.query(`UPDATE control_batches SET is_active = 0 WHERE is_active = 1`);
+      } else if (cached.datasetType === 'AE_TRACKING') {
+        await conn.query(`UPDATE ae_tracking_sheet SET is_active = 0 WHERE is_active = 1`);
       }
     }
 
@@ -1348,6 +1605,140 @@ export async function confirmWorkbookImport(params: {
           values
         );
       }
+    } else if (cached.datasetType === 'AE_TRACKING') {
+      for (const batch of chunkArray(importedItems, 100)) {
+        const rowPlaceholders = `(${new Array(51).fill('?').join(', ')}, 1)`;
+        const placeholders = batch.map(() => rowPlaceholders).join(', ');
+        const values: unknown[] = [];
+
+        for (const item of batch) {
+          const n = item.row.normalized;
+          const rawRowId = rawRowIdByExcelRow.get(item.row.rowNumber) ?? null;
+          values.push(
+            n.centre_code,
+            n.normalized_centre_code,
+            n.funder_name,
+            n.program_name,
+            n.assigned_trainers,
+            n.assigned_ae,
+            n.normalized_assigned_ae,
+            n.rm_sh_zh,
+            n.batch_code,
+            n.normalized_batch_code,
+            n.course_code,
+            n.batch_start_date,
+            n.original_batch_start_date,
+            n.batch_initial_start_date,
+            n.original_batch_initial_start_date,
+            n.batch_initial_end_date,
+            n.original_batch_initial_end_date,
+            n.batch_end_date,
+            n.original_batch_end_date,
+            n.batch_actual_end_date,
+            n.original_batch_actual_end_date,
+            n.batch_status,
+            n.batch_validation_status,
+            n.student_code,
+            n.enrollment_status,
+            n.dropout_modified,
+            n.email_verification_status,
+            n.final_exam_marks,
+            n.placement_type,
+            n.joining_date,
+            n.original_joining_date,
+            n.exam_schedule_date,
+            n.original_exam_schedule_date,
+            n.ilt_completion_pct,
+            n.ilt_completion_raw,
+            n.ilt_as_on_joining_date,
+            n.fm_class_completion_pct,
+            n.fm_class_completion_raw,
+            n.running_attendance_pct,
+            n.running_attendance_raw,
+            n.beneficiary_class_attendance_pct,
+            n.beneficiary_class_attendance_raw,
+            n.exception_incomplete_attendance,
+            n.exception_incomplete_module,
+            n.validation_status_student_wise,
+            n.validation_done_by,
+            n.special_case,
+            item.row.fingerprint,
+            rawRowId,
+            item.rawJsonStr,
+            uploadId
+          );
+        }
+
+        await conn.query(
+          `INSERT INTO ae_tracking_sheet
+           (centre_code, normalized_centre_code, funder_name, program_name, assigned_trainers,
+            assigned_ae, normalized_assigned_ae, rm_sh_zh, batch_code, normalized_batch_code, course_code,
+            batch_start_date, original_batch_start_date, batch_initial_start_date, original_batch_initial_start_date,
+            batch_initial_end_date, original_batch_initial_end_date, batch_end_date, original_batch_end_date,
+            batch_actual_end_date, original_batch_actual_end_date, batch_status, batch_validation_status,
+            student_code, enrollment_status, dropout_modified, email_verification_status, final_exam_marks,
+            placement_type, joining_date, original_joining_date, exam_schedule_date, original_exam_schedule_date,
+            ilt_completion_pct, ilt_completion_raw, ilt_as_on_joining_date,
+            fm_class_completion_pct, fm_class_completion_raw, running_attendance_pct, running_attendance_raw,
+            beneficiary_class_attendance_pct, beneficiary_class_attendance_raw,
+            exception_incomplete_attendance, exception_incomplete_module, validation_status_student_wise,
+            validation_done_by, special_case, source_fingerprint, raw_row_id, original_row_json, upload_id, is_active)
+           VALUES ${placeholders}
+           ON DUPLICATE KEY UPDATE
+            centre_code = VALUES(centre_code),
+            normalized_centre_code = VALUES(normalized_centre_code),
+            funder_name = VALUES(funder_name),
+            program_name = VALUES(program_name),
+            assigned_trainers = VALUES(assigned_trainers),
+            assigned_ae = VALUES(assigned_ae),
+            normalized_assigned_ae = VALUES(normalized_assigned_ae),
+            rm_sh_zh = VALUES(rm_sh_zh),
+            batch_code = VALUES(batch_code),
+            normalized_batch_code = VALUES(normalized_batch_code),
+            course_code = VALUES(course_code),
+            batch_start_date = VALUES(batch_start_date),
+            original_batch_start_date = VALUES(original_batch_start_date),
+            batch_initial_start_date = VALUES(batch_initial_start_date),
+            original_batch_initial_start_date = VALUES(original_batch_initial_start_date),
+            batch_initial_end_date = VALUES(batch_initial_end_date),
+            original_batch_initial_end_date = VALUES(original_batch_initial_end_date),
+            batch_end_date = VALUES(batch_end_date),
+            original_batch_end_date = VALUES(original_batch_end_date),
+            batch_actual_end_date = VALUES(batch_actual_end_date),
+            original_batch_actual_end_date = VALUES(original_batch_actual_end_date),
+            batch_status = VALUES(batch_status),
+            batch_validation_status = VALUES(batch_validation_status),
+            student_code = VALUES(student_code),
+            enrollment_status = VALUES(enrollment_status),
+            dropout_modified = VALUES(dropout_modified),
+            email_verification_status = VALUES(email_verification_status),
+            final_exam_marks = VALUES(final_exam_marks),
+            placement_type = VALUES(placement_type),
+            joining_date = VALUES(joining_date),
+            original_joining_date = VALUES(original_joining_date),
+            exam_schedule_date = VALUES(exam_schedule_date),
+            original_exam_schedule_date = VALUES(original_exam_schedule_date),
+            ilt_completion_pct = VALUES(ilt_completion_pct),
+            ilt_completion_raw = VALUES(ilt_completion_raw),
+            ilt_as_on_joining_date = VALUES(ilt_as_on_joining_date),
+            fm_class_completion_pct = VALUES(fm_class_completion_pct),
+            fm_class_completion_raw = VALUES(fm_class_completion_raw),
+            running_attendance_pct = VALUES(running_attendance_pct),
+            running_attendance_raw = VALUES(running_attendance_raw),
+            beneficiary_class_attendance_pct = VALUES(beneficiary_class_attendance_pct),
+            beneficiary_class_attendance_raw = VALUES(beneficiary_class_attendance_raw),
+            exception_incomplete_attendance = VALUES(exception_incomplete_attendance),
+            exception_incomplete_module = VALUES(exception_incomplete_module),
+            validation_status_student_wise = VALUES(validation_status_student_wise),
+            validation_done_by = VALUES(validation_done_by),
+            special_case = VALUES(special_case),
+            raw_row_id = VALUES(raw_row_id),
+            original_row_json = VALUES(original_row_json),
+            upload_id = VALUES(upload_id),
+            is_active = 1`,
+          values
+        );
+      }
     }
 
     await conn.query(
@@ -1452,6 +1843,8 @@ export async function rollbackUploadById(params: {
       await conn.query('DELETE FROM pilot_batches WHERE upload_id = ?', [params.uploadId]);
     } else if (datasetType === 'CONTROL_BATCHES') {
       await conn.query('DELETE FROM control_batches WHERE upload_id = ?', [params.uploadId]);
+    } else if (datasetType === 'AE_TRACKING') {
+      await conn.query('DELETE FROM ae_tracking_sheet WHERE upload_id = ?', [params.uploadId]);
     }
 
     await conn.query(

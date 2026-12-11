@@ -104,9 +104,9 @@ export function SessionMonitoringPage({ filters }: { filters: GlobalFilters }) {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[68vh]">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
               <tr>
                 <th className="px-3 py-3 font-semibold">Slot Date</th>
                 <th className="px-3 py-3 font-semibold">Trainer</th>

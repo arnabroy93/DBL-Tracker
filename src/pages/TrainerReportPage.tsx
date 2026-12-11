@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { FilterOptions, GlobalFilters } from '../types/index.ts';
+import { AuthUser, FilterOptions, GlobalFilters } from '../types/index.ts';
 import { apiFetch, buildFilterQuery, downloadAuthenticatedFile } from '../lib/api.ts';
 import { StatusLabel } from '../components/StatusLabel.tsx';
 
@@ -23,14 +23,17 @@ interface TrainerObservationRow {
   state: string | null;
   centreCode: string | null;
   trainerCategory: 'Pilot' | 'Control' | 'Other';
+  pilotBatchStatus: string[];
   pilotBatchScheduled: number;
   pilotBatchConducted: number;
   pilotBatchObservations: number;
   pilotBatchObservedBy: string[];
+  controlBatchStatus: string[];
   controlBatchScheduled: number;
   controlBatchConducted: number;
   controlBatchObservations: number;
   controlBatchObservedBy: string[];
+  otherBatchStatus: string[];
   otherBatchScheduled: number;
   otherBatchConducted: number;
   otherBatchObservations: number;
@@ -105,14 +108,17 @@ function getTimelineRange(preset: Exclude<TimelinePreset, 'all' | 'custom'>): { 
 }
 
 export function TrainerReportPage({
+  user,
   filters,
   filterOptions,
   onUpdateFilters,
 }: {
+  user: AuthUser;
   filters: GlobalFilters;
   filterOptions: FilterOptions;
   onUpdateFilters: (next: GlobalFilters) => void;
 }) {
+  const isAeMemberUser = user.role === 'AE_MEMBER';
   const [trainers, setTrainers] = useState<TrainerObservationRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -191,6 +197,9 @@ export function TrainerReportPage({
         tr.trainerName.toLowerCase().includes(q) ||
         tr.trainerEmail.toLowerCase().includes(q) ||
         (tr.employeeCode && tr.employeeCode.toLowerCase().includes(q)) ||
+        tr.pilotBatchStatus.some((st) => st.toLowerCase().includes(q)) ||
+        tr.controlBatchStatus.some((st) => st.toLowerCase().includes(q)) ||
+        tr.otherBatchStatus.some((st) => st.toLowerCase().includes(q)) ||
         tr.pilotBatchObservedBy.some((ae) => ae.toLowerCase().includes(q)) ||
         tr.controlBatchObservedBy.some((ae) => ae.toLowerCase().includes(q)) ||
         tr.otherBatchObservedBy.some((ae) => ae.toLowerCase().includes(q))
@@ -254,7 +263,12 @@ export function TrainerReportPage({
   };
 
   const hasLocalFilterActive = Boolean(
-    filters.startDate || filters.endDate || filters.aeMember || filters.month || filters.year || searchTerm.trim()
+    filters.startDate ||
+      filters.endDate ||
+      (!isAeMemberUser && filters.aeMember) ||
+      filters.month ||
+      filters.year ||
+      searchTerm.trim()
   );
 
   const openTrainerHistory = async (tr: TrainerObservationRow) => {
@@ -264,7 +278,7 @@ export function TrainerReportPage({
     try {
       const qs = buildFilterQuery(undefined, {
         trainerEmail: tr.trainerEmail,
-        aeEmail: filters.aeMember || undefined,
+        aeEmail: isAeMemberUser ? user.email : filters.aeMember || undefined,
         startDate: filters.startDate || undefined,
         endDate: filters.endDate || undefined,
         month: filters.month || undefined,
@@ -309,14 +323,18 @@ export function TrainerReportPage({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
-      doc.text('DBL TRACKER – Trainer Observation Report', marginX, 24);
+      doc.text('DBL Lens – Trainer Observation Report', marginX, 24);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
       const selectedAe = sortedAeOptions.find((a) => a.email === filters.aeMember);
-      const aeLabel = selectedAe
-        ? selectedAe.name || selectedAe.email
-        : filters.aeMember || 'All AE Names';
+      const aeLabel = isAeMemberUser
+        ? user.name && user.name !== user.email
+          ? `${user.name} (${user.email})`
+          : user.email
+        : selectedAe
+          ? selectedAe.name || selectedAe.email
+          : filters.aeMember || 'All AE Names';
       const periodLabel =
         filters.startDate || filters.endDate
           ? `${filters.startDate || 'Start'} to ${filters.endDate || 'Present'}`
@@ -330,14 +348,17 @@ export function TrainerReportPage({
       const bodyRows = filteredTrainers.map((tr) => [
         tr.trainerName,
         tr.employeeCode || '—',
+        tr.pilotBatchStatus.length > 0 ? tr.pilotBatchStatus.join(', ') : '—',
         String(tr.pilotBatchScheduled),
         String(tr.pilotBatchConducted),
         String(tr.pilotBatchObservations),
         tr.pilotBatchObservedBy.length > 0 ? tr.pilotBatchObservedBy.join(', ') : '—',
+        tr.controlBatchStatus.length > 0 ? tr.controlBatchStatus.join(', ') : '—',
         String(tr.controlBatchScheduled),
         String(tr.controlBatchConducted),
         String(tr.controlBatchObservations),
         tr.controlBatchObservedBy.length > 0 ? tr.controlBatchObservedBy.join(', ') : '—',
+        tr.otherBatchStatus.length > 0 ? tr.otherBatchStatus.join(', ') : '—',
         String(tr.otherBatchScheduled),
         String(tr.otherBatchConducted),
         String(tr.otherBatchObservations),
@@ -348,13 +369,16 @@ export function TrainerReportPage({
         bodyRows.push([
           'Total / Overall',
           '—',
+          '—',
           String(totals.pilotScheduled),
           String(totals.pilotConducted),
           String(totals.pilotObservations),
           '—',
+          '—',
           String(totals.controlScheduled),
           String(totals.controlConducted),
           String(totals.controlObservations),
+          '—',
           '—',
           String(totals.otherScheduled),
           String(totals.otherConducted),
@@ -370,14 +394,17 @@ export function TrainerReportPage({
           [
             'Trainer Name',
             'Emp Code',
+            'Pilot Batch Status',
             'Pilot Batch Scheduled',
             'Pilot Batch Conducted',
             'Pilot Batch Observation',
             'Pilot Batch Observed By (AE Name)',
+            'Control Batch Status',
             'Control Batch Scheduled',
             'Control Batch Conducted',
             'Control Batch Observation',
             'Control Batch Observed By (AE Name)',
+            'Other Batch Status',
             'Other Batch Scheduled',
             'Other Batch Conducted',
             'Other Batch Observation',
@@ -386,8 +413,8 @@ export function TrainerReportPage({
         ],
         body: bodyRows,
         styles: {
-          fontSize: 6.5,
-          cellPadding: 3.5,
+          fontSize: 6,
+          cellPadding: 3,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
           lineWidth: 0.5,
@@ -397,26 +424,29 @@ export function TrainerReportPage({
           fillColor: [15, 118, 110],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: 6,
+          fontSize: 5.5,
         },
         alternateRowStyles: {
           fillColor: [248, 250, 252],
         },
         columnStyles: {
-          0: { cellWidth: 92 },
-          1: { cellWidth: 48 },
-          2: { halign: 'right', cellWidth: 42 },
-          3: { halign: 'right', cellWidth: 42 },
-          4: { halign: 'right', cellWidth: 42 },
-          5: { cellWidth: 84 },
-          6: { halign: 'right', cellWidth: 42 },
-          7: { halign: 'right', cellWidth: 42 },
-          8: { halign: 'right', cellWidth: 42 },
-          9: { cellWidth: 84 },
-          10: { halign: 'right', cellWidth: 42 },
-          11: { halign: 'right', cellWidth: 42 },
-          12: { halign: 'right', cellWidth: 42 },
-          13: { cellWidth: 84 },
+          0: { cellWidth: 76 },
+          1: { cellWidth: 42 },
+          2: { cellWidth: 46 },
+          3: { halign: 'right', cellWidth: 34 },
+          4: { halign: 'right', cellWidth: 34 },
+          5: { halign: 'right', cellWidth: 34 },
+          6: { cellWidth: 74 },
+          7: { cellWidth: 46 },
+          8: { halign: 'right', cellWidth: 34 },
+          9: { halign: 'right', cellWidth: 34 },
+          10: { halign: 'right', cellWidth: 34 },
+          11: { cellWidth: 74 },
+          12: { cellWidth: 46 },
+          13: { halign: 'right', cellWidth: 34 },
+          14: { halign: 'right', cellWidth: 34 },
+          15: { halign: 'right', cellWidth: 34 },
+          16: { cellWidth: 74 },
         },
         didParseCell: (hookData) => {
           if (
@@ -436,7 +466,7 @@ export function TrainerReportPage({
           doc.setFontSize(8);
           doc.setTextColor(100, 116, 139);
           doc.text(
-            `DBL TRACKER – Academic Excellence Intelligence  |  Page ${currentPage} of ${pageCount}`,
+            `DBL Lens – Academic Excellence & Task Intelligence  |  Page ${currentPage} of ${pageCount}`,
             marginX,
             pageHeight - 14
           );
@@ -538,21 +568,30 @@ export function TrainerReportPage({
               AE Name
             </label>
             <select
-              value={filters.aeMember}
+              value={isAeMemberUser ? user.email : filters.aeMember}
+              disabled={isAeMemberUser}
               onChange={(e) =>
                 onUpdateFilters({
                   ...filters,
                   aeMember: e.target.value,
                 })
               }
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-700"
             >
-              <option value="">All AE Names</option>
-              {sortedAeOptions.map((ae) => (
-                <option key={ae.email} value={ae.email}>
-                  {ae.name && ae.name !== ae.email ? `${ae.name} (${ae.email})` : ae.name || ae.email}
+              {isAeMemberUser ? (
+                <option value={user.email}>
+                  {user.name && user.name !== user.email ? `${user.name} (${user.email})` : user.email}
                 </option>
-              ))}
+              ) : (
+                <>
+                  <option value="">All AE Names</option>
+                  {sortedAeOptions.map((ae) => (
+                    <option key={ae.email} value={ae.email}>
+                      {ae.name && ae.name !== ae.email ? `${ae.name} (${ae.email})` : ae.name || ae.email}
+                    </option>
+                  ))}
+                </>
+              )}
             </select>
           </div>
 
@@ -679,7 +718,9 @@ export function TrainerReportPage({
           <div>
             <h2 className="text-sm font-bold text-slate-900">Trainer Observation Report</h2>
             <p className="text-xs text-slate-500">
-              Exclusive batch classification (Pilot excludes Control &amp; Other; Control excludes Other). Click any row to view observation records.
+              {isAeMemberUser
+                ? `Showing your records only (${user.name || user.email}). Exclusive batch classification (Pilot excludes Control & Other; Control excludes Other). Click any row to view observation records.`
+                : 'Exclusive batch classification (Pilot excludes Control & Other; Control excludes Other). Click any row to view observation records.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -716,61 +757,70 @@ export function TrainerReportPage({
           </div>
         </div>
 
-        <div className="w-full overflow-x-auto">
-          <table className="w-full min-w-[1060px] table-fixed text-xs text-left border-collapse">
-            <thead>
+        <div className="w-full overflow-auto max-h-[68vh]">
+          <table className="w-full min-w-[1220px] table-fixed text-xs text-left border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_#e2e8f0]">
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-700">
-                <th rowSpan={2} className="w-[13%] px-3 py-2.5 text-[11px] font-semibold border-r border-slate-200 align-bottom">
+                <th rowSpan={2} className="w-[11%] px-3 py-2.5 text-[11px] font-semibold bg-slate-50 border-r border-slate-200 align-bottom">
                   Trainer Name
                 </th>
-                <th rowSpan={2} className="w-[6.5%] px-2 py-2.5 text-[11px] font-semibold border-r border-slate-200 align-bottom">
+                <th rowSpan={2} className="w-[5.5%] px-2 py-2.5 text-[11px] font-semibold bg-slate-50 border-r border-slate-200 align-bottom">
                   Emp Code
                 </th>
-                <th colSpan={4} className="px-2 py-1.5 text-[11px] font-bold text-center bg-teal-50/70 text-teal-900 border-b border-r border-slate-200">
+                <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-teal-50 text-teal-900 border-b border-r border-slate-200">
                   Pilot Batch
                 </th>
-                <th colSpan={4} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-100 text-slate-800 border-b border-r border-slate-200">
+                <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-100 text-slate-800 border-b border-r border-slate-200">
                   Control Batch
                 </th>
-                <th colSpan={4} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-50 text-slate-700 border-b border-slate-200">
+                <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-50 text-slate-700 border-b border-slate-200">
                   Other Batch
                 </th>
               </tr>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50/40">
+                <th className="w-[6%] px-2 py-2 text-[11px] font-semibold bg-teal-50">
+                  Batch Status
+                </th>
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50">
                   Scheduled
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50/40">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50">
                   Conducted
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50/40">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-teal-50">
                   Observation
                 </th>
-                <th className="w-[10%] px-2 py-2 text-[11px] font-semibold border-r border-slate-200 bg-teal-50/40">
+                <th className="w-[7.4%] px-2 py-2 text-[11px] font-semibold border-r border-slate-200 bg-teal-50">
                   Observed By (AE Name)
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100/50">
+                <th className="w-[6%] px-2 py-2 text-[11px] font-semibold bg-slate-100">
+                  Batch Status
+                </th>
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100">
                   Scheduled
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100/50">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100">
                   Conducted
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100/50">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right bg-slate-100">
                   Observation
                 </th>
-                <th className="w-[10%] px-2 py-2 text-[11px] font-semibold border-r border-slate-200 bg-slate-100/50">
+                <th className="w-[7.4%] px-2 py-2 text-[11px] font-semibold border-r border-slate-200 bg-slate-100">
                   Observed By (AE Name)
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right">
+                <th className="w-[6%] px-2 py-2 text-[11px] font-semibold">
+                  Batch Status
+                </th>
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right">
                   Scheduled
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right">
                   Conducted
                 </th>
-                <th className="w-[5.5%] px-1.5 py-2 text-[11px] font-semibold text-right">
+                <th className="w-[4.8%] px-1.5 py-2 text-[11px] font-semibold text-right">
                   Observation
                 </th>
-                <th className="w-[11%] px-2 py-2 text-[11px] font-semibold">
+                <th className="w-[7.5%] px-2 py-2 text-[11px] font-semibold">
                   Observed By (AE Name)
                 </th>
               </tr>
@@ -778,13 +828,13 @@ export function TrainerReportPage({
             <tbody className="divide-y divide-slate-200">
               {loading ? (
                 <tr>
-                  <td colSpan={14} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={17} className="px-4 py-10 text-center text-slate-500">
                     Loading trainer observation report...
                   </td>
                 </tr>
               ) : filteredTrainers.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={17} className="px-4 py-10 text-center text-slate-500">
                     No trainer data matches the active filters.
                   </td>
                 </tr>
@@ -810,6 +860,13 @@ export function TrainerReportPage({
                     </td>
 
                     {/* Pilot Batch */}
+                    <td className="px-2 py-2.5 text-[11px] text-slate-700">
+                      {tr.pilotBatchStatus.length > 0 ? (
+                        <span className="font-medium text-teal-900">{tr.pilotBatchStatus.join(', ')}</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
                     <td
                       className={`px-1.5 py-2.5 text-right font-mono tabular-nums ${
                         tr.pilotBatchScheduled > 0 ? 'font-semibold text-teal-900' : 'text-slate-300'
@@ -840,6 +897,13 @@ export function TrainerReportPage({
                     </td>
 
                     {/* Control Batch */}
+                    <td className="px-2 py-2.5 text-[11px] text-slate-700">
+                      {tr.controlBatchStatus.length > 0 ? (
+                        <span className="font-medium text-slate-800">{tr.controlBatchStatus.join(', ')}</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
                     <td
                       className={`px-1.5 py-2.5 text-right font-mono tabular-nums ${
                         tr.controlBatchScheduled > 0 ? 'font-semibold text-slate-900' : 'text-slate-300'
@@ -870,6 +934,13 @@ export function TrainerReportPage({
                     </td>
 
                     {/* Other Batch */}
+                    <td className="px-2 py-2.5 text-[11px] text-slate-700">
+                      {tr.otherBatchStatus.length > 0 ? (
+                        <span className="font-medium text-slate-800">{tr.otherBatchStatus.join(', ')}</span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
                     <td
                       className={`px-1.5 py-2.5 text-right font-mono tabular-nums ${
                         tr.otherBatchScheduled > 0 ? 'font-semibold text-slate-900' : 'text-slate-300'
@@ -909,6 +980,7 @@ export function TrainerReportPage({
                     Total / Overall
                   </td>
                   <td className="px-2 py-2.5 text-slate-500 border-r border-slate-200">—</td>
+                  <td className="px-2 py-2.5 text-slate-400">—</td>
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-teal-900">
                     {totals.pilotScheduled}
                   </td>
@@ -921,6 +993,7 @@ export function TrainerReportPage({
                   <td className="px-2 py-2.5 text-[11px] font-medium text-slate-600 border-r border-slate-200">
                     {totals.pilotTrainers} Pilot
                   </td>
+                  <td className="px-2 py-2.5 text-slate-400">—</td>
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
                     {totals.controlScheduled}
                   </td>
@@ -933,6 +1006,7 @@ export function TrainerReportPage({
                   <td className="px-2 py-2.5 text-[11px] font-medium text-slate-600 border-r border-slate-200">
                     {totals.controlTrainers} Control
                   </td>
+                  <td className="px-2 py-2.5 text-slate-400">—</td>
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
                     {totals.otherScheduled}
                   </td>
@@ -973,7 +1047,7 @@ export function TrainerReportPage({
                 Close
               </button>
             </div>
-            <div className="p-5 overflow-y-auto">
+            <div className="px-5 pb-5 pt-0 overflow-auto">
               {loadingHistory ? (
                 <div className="py-8 text-center text-xs text-slate-500">Loading history...</div>
               ) : history.length === 0 ? (
@@ -982,7 +1056,7 @@ export function TrainerReportPage({
                 </div>
               ) : (
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                  <thead className="sticky top-0 z-10 bg-slate-50 border-y border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
                     <tr>
                       <th className="px-3 py-2 font-semibold">Observation Date</th>
                       <th className="px-3 py-2 font-semibold">Observed By (AE Name)</th>

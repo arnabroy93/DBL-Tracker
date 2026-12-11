@@ -5,7 +5,10 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  FolderKanban,
+  Layers,
   RotateCcw,
+  Shield,
   Target,
   TrendingUp,
   UserCheck,
@@ -63,6 +66,9 @@ interface AePerformanceSummary {
   weekendDays: number;
   cappedExtraDays: number;
   totalCalendarDays: number;
+  pilotBatchCount?: number;
+  controlBatchCount?: number;
+  otherBatchCount?: number;
 }
 
 interface AeDetailedRow {
@@ -79,7 +85,7 @@ interface AeDetailedRow {
   workingDayConsider: number;
   expectedObservation: number;
   dblObservation?: number;
-  nonDblObservation?: number;
+  otherObservation?: number;
   observationDone: number;
   laggingBehind: number;
   observationPctAchieved: number;
@@ -303,13 +309,13 @@ export function AePerformancePage({
       (sum, r) => sum + (r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0))),
       0
     );
-    const nonDblObs = detailedRows.reduce((sum, r) => {
+    const otherObs = detailedRows.reduce((sum, r) => {
       const dbl = r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0));
-      return sum + (r.nonDblObservation ?? Math.max(0, r.observationDone - dbl));
+      return sum + (r.otherObservation ?? Math.max(0, r.observationDone - dbl));
     }, 0);
     const lagging = Math.max(0, expected - done);
     const pct = expected > 0 ? Number(((done / expected) * 100).toFixed(1)) : 0;
-    return { expected, dblObs, nonDblObs, done, pilotBatches, controlBatches, pilotObs, controlObs, lagging, pct };
+    return { expected, dblObs, otherObs, done, pilotBatches, controlBatches, pilotObs, controlObs, lagging, pct };
   }, [detailedRows]);
 
   const handleExportDetailed = async (format: 'xlsx' | 'csv' | 'pdf') => {
@@ -336,7 +342,7 @@ export function AePerformancePage({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
-      doc.text('DBL TRACKER – AE Member Detailed Report', marginX, 24);
+      doc.text('DBL Lens – AE Member Detailed Report', marginX, 24);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
@@ -406,7 +412,7 @@ export function AePerformancePage({
 
       const bodyRows = detailedRows.map((r) => {
         const dblObs = r.dblObservation ?? ((r.pilotObservations ?? 0) + (r.controlObservations ?? 0));
-        const nonDblObs = r.nonDblObservation ?? Math.max(0, r.observationDone - dblObs);
+        const otherObs = r.otherObservation ?? Math.max(0, r.observationDone - dblObs);
         return [
           r.aeName !== r.aeEmail ? `${r.aeName}\n${r.aeEmail}` : r.aeName,
           `${r.pilotBatchesCount ?? 0} / ${r.controlBatchesCount ?? 0}`,
@@ -417,7 +423,7 @@ export function AePerformancePage({
           String(r.workingDayConsider),
           String(r.expectedObservation),
           String(dblObs),
-          String(nonDblObs),
+          String(otherObs),
           String(r.observationDone),
           String(r.laggingBehind),
           `${r.observationPctAchieved}%`,
@@ -435,7 +441,7 @@ export function AePerformancePage({
           String(detailedPeriod.workingDayConsider),
           String(detailedTotals.expected),
           String(detailedTotals.dblObs),
-          String(detailedTotals.nonDblObs),
+          String(detailedTotals.otherObs),
           String(detailedTotals.done),
           String(detailedTotals.lagging),
           `${detailedTotals.pct}%`,
@@ -455,7 +461,7 @@ export function AePerformancePage({
           'Working Day Consider',
           'Expected Observation',
           'DBL Observation',
-          'Non DBL Observation',
+          'Other Observation',
           'Observation Done',
           'Lagging Behind',
           'Observation % Achieved',
@@ -511,7 +517,7 @@ export function AePerformancePage({
           doc.setFontSize(8);
           doc.setTextColor(100, 116, 139);
           doc.text(
-            `DBL TRACKER – Academic Excellence Intelligence  |  Page ${currentPage} of ${pageCount}`,
+            `DBL Lens – Academic Excellence & Task Intelligence  |  Page ${currentPage} of ${pageCount}`,
             marginX,
             pageHeight - 14
           );
@@ -552,7 +558,7 @@ export function AePerformancePage({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
-      doc.text('DBL TRACKER – AE Member Observation Performance', marginX, 24);
+      doc.text('DBL Lens – AE Member Observation Performance', marginX, 24);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(9);
@@ -675,7 +681,7 @@ export function AePerformancePage({
           doc.setFontSize(8);
           doc.setTextColor(100, 116, 139);
           doc.text(
-            `DBL TRACKER – Academic Excellence Intelligence  |  Page ${currentPage} of ${pageCount}`,
+            `DBL Lens – Academic Excellence & Task Intelligence  |  Page ${currentPage} of ${pageCount}`,
             marginX,
             pageHeight - 14
           );
@@ -933,6 +939,60 @@ export function AePerformancePage({
         </div>
       </section>
 
+      {/* 3 Batch Count Cards (Pilot, Control, Other) */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-slate-500">Count of Pilot Batch</div>
+              <div className="mt-2 text-2xl font-bold text-teal-800 font-mono tabular-nums">
+                {loading && !summary ? '—' : (summary?.pilotBatchCount ?? 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+              <Layers className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-3 text-xs text-slate-500">
+            Active pilot batches in filtered scope
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-slate-500">Count of Control Batch</div>
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
+                {loading && !summary ? '—' : (summary?.controlBatchCount ?? 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              <Shield className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-3 text-xs text-slate-500">
+            Active control batches in filtered scope
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-slate-500">Count of Other Batch</div>
+              <div className="mt-2 text-2xl font-bold text-slate-700 font-mono tabular-nums">
+                {loading && !summary ? '—' : (summary?.otherBatchCount ?? 0).toLocaleString()}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+              <FolderKanban className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-3 text-xs text-slate-500">
+            Other observed or scheduled batches
+          </div>
+        </div>
+      </section>
+
       {/* Detailed Report (Calendar Days, Exemptions, Working Days, Expected vs Done, Lagging, % Achieved) */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -994,9 +1054,9 @@ export function AePerformancePage({
           </div>
         </div>
 
-        <div className="w-full overflow-x-auto">
+        <div className="w-full overflow-auto max-h-[68vh]">
           <table className="w-full min-w-[880px] table-fixed text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
               <tr className="align-bottom">
                 <th className="w-[14%] px-2.5 py-2.5 text-[11px] leading-tight font-semibold">AE Name</th>
                 <th className="w-[8.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Pilot / Ctrl Batches</th>
@@ -1007,7 +1067,7 @@ export function AePerformancePage({
                 <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Working Day Consider</th>
                 <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Expected Observation</th>
                 <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">DBL Observation</th>
-                <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Non DBL Observation</th>
+                <th className="w-[7.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Other Observation</th>
                 <th className="w-[7%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Observation Done</th>
                 <th className="w-[5.5%] px-2 py-2.5 text-[11px] leading-tight font-semibold text-right">Lagging Behind</th>
                 <th className="w-[7%] px-2.5 py-2.5 text-[11px] leading-tight font-semibold text-right">Observation % Achieved</th>
@@ -1030,8 +1090,8 @@ export function AePerformancePage({
                 detailedRows.map((row) => {
                   const dblObs =
                     row.dblObservation ?? ((row.pilotObservations ?? 0) + (row.controlObservations ?? 0));
-                  const nonDblObs =
-                    row.nonDblObservation ?? Math.max(0, row.observationDone - dblObs);
+                  const otherObs =
+                    row.otherObservation ?? Math.max(0, row.observationDone - dblObs);
                   return (
                     <tr key={row.aeEmail} className="hover:bg-slate-50">
                       <td className="px-2.5 py-2.5 min-w-0">
@@ -1076,7 +1136,7 @@ export function AePerformancePage({
                         {dblObs}
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono tabular-nums font-medium text-slate-700">
-                        {nonDblObs}
+                        {otherObs}
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono font-bold tabular-nums text-teal-800">
                         {row.observationDone}
@@ -1120,7 +1180,7 @@ export function AePerformancePage({
                   <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedPeriod.workingDayConsider}</td>
                   <td className="px-2 py-2.5 text-right font-mono tabular-nums">{detailedTotals.expected}</td>
                   <td className="px-2 py-2.5 text-right font-mono tabular-nums text-teal-800">{detailedTotals.dblObs}</td>
-                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">{detailedTotals.nonDblObs}</td>
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-700">{detailedTotals.otherObs}</td>
                   <td className="px-2 py-2.5 text-right font-mono tabular-nums text-teal-800">{detailedTotals.done}</td>
                   <td className="px-2 py-2.5 text-right font-mono tabular-nums text-rose-700">{detailedTotals.lagging}</td>
                   <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-teal-900">{detailedTotals.pct}%</td>
@@ -1174,9 +1234,9 @@ export function AePerformancePage({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[68vh]">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
               <tr>
                 <th className="px-4 py-3 font-semibold">Trainer</th>
                 <th className="px-4 py-3 font-semibold">Emp Code / Role</th>
@@ -1292,7 +1352,7 @@ export function AePerformancePage({
                 Close
               </button>
             </div>
-            <div className="p-5 overflow-y-auto">
+            <div className="px-5 pb-5 pt-0 overflow-auto">
               {loadingHistory ? (
                 <div className="py-8 text-center text-xs text-slate-500">Loading observation records...</div>
               ) : history.length === 0 ? (
@@ -1301,7 +1361,7 @@ export function AePerformancePage({
                 </div>
               ) : (
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                  <thead className="sticky top-0 z-10 bg-slate-50 border-y border-slate-200 text-slate-600 shadow-[0_1px_0_0_#e2e8f0]">
                     <tr>
                       <th className="px-3 py-2 font-semibold">Observation Date</th>
                       <th className="px-3 py-2 font-semibold">Observed By (AE Name)</th>

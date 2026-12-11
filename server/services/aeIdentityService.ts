@@ -150,6 +150,7 @@ function formatNameCase(val: string): string {
   const s = val.trim().replace(/\s+/g, ' ');
   if (!s || isValidEmail(s.toLowerCase())) return s;
   if (s.toLowerCase() === 'arnab.roy') return 'arnab.roy';
+  if (s.toLowerCase() === 'piem') return 'piem';
   // If already mixed case (not all lowercase and not all uppercase), keep as uploaded
   if (s !== s.toLowerCase() && s !== s.toUpperCase()) return s;
   return s
@@ -412,7 +413,7 @@ export async function loadAeIdentityContext(
     );
 
     if (aeKey && isValidEmail(aeKey)) {
-      if ((isSpacedHumanName || canonicalBatchDisplay.toLowerCase() === 'arnab.roy') && !emailToUserName.has(aeKey) && !keyToDisplayName.has(aeKey)) {
+      if ((isSpacedHumanName || canonicalBatchDisplay.toLowerCase() === 'arnab.roy' || canonicalBatchDisplay.toLowerCase() === 'piem') && !emailToUserName.has(aeKey) && !keyToDisplayName.has(aeKey)) {
         keyToDisplayName.set(aeKey, formatNameCase(canonicalBatchDisplay));
       }
     } else if (canonicalBatchDisplay && !isValidEmail(canonicalBatchDisplay.toLowerCase()) && !isDottedUsername) {

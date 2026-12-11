@@ -8,10 +8,12 @@ import {
 } from './types/index.ts';
 import { apiFetch, setAuthToken } from './lib/api.ts';
 import { LoginView } from './components/LoginView.tsx';
+import { DblLensLogo } from './components/DblLensLogo.tsx';
 import { EMPTY_FILTERS, Layout } from './components/Layout.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { UploadDataPage } from './pages/UploadDataPage.tsx';
 import { ObservationsPage } from './pages/ObservationsPage.tsx';
+import { TaskManagementPage } from './pages/TaskManagementPage.tsx';
 import { AePerformancePage } from './pages/AePerformancePage.tsx';
 import { TrainerReportPage } from './pages/TrainerReportPage.tsx';
 import { SessionMonitoringPage } from './pages/SessionMonitoringPage.tsx';
@@ -34,6 +36,7 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [dashboardFilters, setDashboardFilters] = useState<GlobalFilters>(EMPTY_FILTERS);
   const [aeFilters, setAeFilters] = useState<GlobalFilters>(EMPTY_FILTERS);
   const [trainerFilters, setTrainerFilters] = useState<GlobalFilters>(EMPTY_FILTERS);
   const [drillCentreCode, setDrillCentreCode] = useState<string>('');
@@ -101,6 +104,7 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setActiveSection('dashboard');
+    setDashboardFilters(EMPTY_FILTERS);
     setAeFilters(EMPTY_FILTERS);
     setTrainerFilters(EMPTY_FILTERS);
     setDrillCentreCode('');
@@ -109,8 +113,9 @@ export default function App() {
 
   if (initializing) {
     return (
-      <div className="min-h-screen bg-[#F5F7F8] flex items-center justify-center text-sm text-slate-600">
-        Loading DBL TRACKER...
+      <div className="min-h-screen bg-[#F5F7F8] flex flex-col items-center justify-center gap-4 px-4">
+        <DblLensLogo variant="light" size="lg" subtitle="DBL & Task Management · Anudip Foundation" />
+        <p className="text-xs font-medium text-slate-500">Loading DBL Lens workspace...</p>
       </div>
     );
   }
@@ -126,7 +131,7 @@ export default function App() {
   }
 
   const isAeMember = user.role === 'AE_MEMBER';
-  const aeAllowedSections: NavSection[] = ['dashboard', 'ae-members', 'sessions', 'centre-state'];
+  const aeAllowedSections: NavSection[] = ['dashboard', 'task-management', 'ae-members', 'trainers'];
   const effectiveSection: NavSection =
     isAeMember && !aeAllowedSections.includes(activeSection) ? 'dashboard' : activeSection;
 
@@ -144,7 +149,8 @@ export default function App() {
       {effectiveSection === 'dashboard' && (
         <DashboardPage
           user={user}
-          filters={EMPTY_FILTERS}
+          filters={dashboardFilters}
+          onUpdateFilters={setDashboardFilters}
           onNavigate={setActiveSection}
           canUpload={!isAeMember}
         />
@@ -159,6 +165,7 @@ export default function App() {
           onClearCentreFilter={() => setDrillCentreCode('')}
         />
       )}
+      {effectiveSection === 'task-management' && <TaskManagementPage user={user} />}
       {effectiveSection === 'ae-members' && (
         <AePerformancePage
           user={user}
@@ -167,25 +174,22 @@ export default function App() {
           onUpdateFilters={setAeFilters}
         />
       )}
-      {!isAeMember && effectiveSection === 'trainers' && (
+      {effectiveSection === 'trainers' && (
         <TrainerReportPage
+          user={user}
           filters={trainerFilters}
           filterOptions={filterOptions}
           onUpdateFilters={setTrainerFilters}
         />
       )}
-      {effectiveSection === 'sessions' && <SessionMonitoringPage filters={EMPTY_FILTERS} />}
-      {effectiveSection === 'centre-state' && (
+      {!isAeMember && effectiveSection === 'sessions' && <SessionMonitoringPage filters={EMPTY_FILTERS} />}
+      {!isAeMember && effectiveSection === 'centre-state' && (
         <CentreStateAnalyticsPage
           filters={EMPTY_FILTERS}
-          onDrillToCentreObservations={
-            isAeMember
-              ? undefined
-              : (centreCode) => {
-                  setDrillCentreCode(centreCode);
-                  setActiveSection('observations');
-                }
-          }
+          onDrillToCentreObservations={(centreCode) => {
+            setDrillCentreCode(centreCode);
+            setActiveSection('observations');
+          }}
         />
       )}
       {!isAeMember && effectiveSection === 'exceptions' && (

@@ -1,11 +1,12 @@
 export type UserRole = 'ADMIN' | 'AE_MANAGER' | 'AE_MEMBER';
 
-export type DatasetType = 'DBL_OBSERVATION' | 'SESSION_SCHEDULED' | 'AE_ALIGNMENT' | 'PILOT_BATCHES' | 'CONTROL_BATCHES';
+export type DatasetType = 'DBL_OBSERVATION' | 'SESSION_SCHEDULED' | 'AE_ALIGNMENT' | 'PILOT_BATCHES' | 'CONTROL_BATCHES' | 'AE_TRACKING';
 
 export type NavSection =
   | 'dashboard'
   | 'uploads'
   | 'observations'
+  | 'task-management'
   | 'ae-members'
   | 'trainers'
   | 'sessions'
@@ -114,7 +115,7 @@ export interface AeMemberDashboardStats {
   aeEmail: string;
   aeName: string;
   dblObservations: number;
-  nonDblObservations: number;
+  otherObservations: number;
   totalObservations: number;
   pilotObservations: number;
   controlObservations: number;
@@ -137,6 +138,9 @@ export interface DashboardSummary {
     eligibleConductedClasses: number;
     uniqueObservedSessions: number;
     observationCoveragePercentage: number;
+    pilotBatchesCount?: number;
+    controlBatchesCount?: number;
+    otherBatchesCount?: number;
   };
   aeMemberDashboard?: AeMemberDashboardStats | null;
   charts: {
@@ -148,4 +152,54 @@ export interface DashboardSummary {
     matchingStatusDistribution: Array<{ status: string; count: number }>;
     scheduledCoverage: Array<{ name: string; count: number }>;
   };
+}
+
+export type AeTaskType =
+  | 'Observation'
+  | 'Backup Observation'
+  | 'Meeting'
+  | 'Training'
+  | 'Interview'
+  | 'Other Activity';
+
+export type TaskBatchType = 'Pilot' | 'Control' | 'Other';
+
+export type AeTaskStatus = 'Pending' | 'Completed' | 'Rescheduled';
+
+export interface AeDailyTaskRow {
+  id: number;
+  task_date: string;
+  ae_user_id: number | null;
+  ae_name: string;
+  ae_email: string;
+  task_type: AeTaskType;
+  linked_observation_id?: number | null;
+  linked_observation_label?: string | null;
+  centre_code: string | null;
+  batch_code: string | null;
+  trainer_name: string | null;
+  batch_type: TaskBatchType | null;
+  timing: string | null;
+  description: string | null;
+  status: AeTaskStatus;
+  created_at: string;
+  created_at_ms?: number | null;
+}
+
+export interface TaskMailThreadRecord {
+  id?: number;
+  task_date: string;
+  normalized_ae_email?: string;
+  sender_google_email?: string | null;
+  gmail_thread_id: string;
+  root_gmail_message_id?: string | null;
+  last_gmail_message_id?: string | null;
+  last_rfc_message_id?: string | null;
+  references_header?: string | null;
+  subject: string;
+  mail_count: number;
+  last_mail_kind: 'INITIAL' | 'REPLY';
+  initial_sent_at_ms?: number | null;
+  initial_task_ids?: number[] | null;
+  updated_at?: string;
 }

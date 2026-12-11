@@ -627,7 +627,8 @@ router.get('/reports/:reportType', requireAuth, async (req: AuthRequest, res: Re
     if (
       req.user.role === 'AE_MEMBER' &&
       reportType !== 'ae-performance' &&
-      reportType !== 'ae-detailed-performance'
+      reportType !== 'ae-detailed-performance' &&
+      reportType !== 'trainer'
     ) {
       res.status(403).json({ error: 'Insufficient permissions to export this report.' });
       return;
@@ -700,6 +701,7 @@ router.get('/system/status', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), 
            (SELECT COUNT(*) FROM scheduled_sessions WHERE is_active = 1) AS active_scheduled_sessions,
            (SELECT COUNT(*) FROM ae_members WHERE is_active = 1) AS active_ae_alignment_rows,
            (SELECT COUNT(*) FROM trainers WHERE is_active = 1) AS active_trainers,
+           (SELECT COUNT(*) FROM ae_tracking_sheet WHERE is_active = 1) AS active_ae_tracking_rows,
            (SELECT COUNT(*) FROM data_quality_exceptions WHERE resolution_status = 'OPEN') AS open_exceptions`
       );
       reconciliation = counts[0] || null;

@@ -118,41 +118,47 @@ export async function testMysqlConnection(): Promise<{ connected: boolean; error
 const REQUIRED_SCHEMA_TABLES = [
   'users',
   'ae_members',
-  'holiday_calendar',
-  'centres',
   'trainers',
   'pilot_batches',
   'control_batches',
+  'ae_tracking_sheet',
   'dbl_observations',
   'scheduled_sessions',
-  'ae_alignment',
+  'observation_session_matches',
   'file_upload_history',
   'upload_source_headers',
   'raw_imported_rows',
+  'import_logs',
   'data_quality_exceptions',
   'audit_logs',
   'upload_chunk_sessions',
   'upload_chunk_parts',
   'upload_preview_cache',
+  'ae_daily_tasks',
+  'ae_task_mail_threads',
 ];
 
 async function applyAdminNameMigration(pool: Pool): Promise<void> {
   try {
     let totalAffected = 0;
 
-    const [updUsers] = await pool.query<mysql.ResultSetHeader>(
+    const [updArnab] = await pool.query<mysql.ResultSetHeader>(
       `UPDATE users
        SET name = 'arnab.roy'
-       WHERE (
-         LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
-         OR (
-           role = 'ADMIN'
-           AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator')
-         )
-       )
-       AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy'`
+       WHERE LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
+         AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator', 'arnab.roy')
+         AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy'`
     );
-    totalAffected += updUsers.affectedRows;
+    totalAffected += updArnab.affectedRows;
+
+    const [updPiem] = await pool.query<mysql.ResultSetHeader>(
+      `UPDATE users
+       SET name = 'piem'
+       WHERE LOWER(TRIM(email)) = 'piem@anudip.org'
+         AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator', 'arnab.roy', 'piem')
+         AND CAST(COALESCE(name, '') AS BINARY) <> 'piem'`
+    );
+    totalAffected += updPiem.affectedRows;
 
     const [updPilot] = await pool
       .query<mysql.ResultSetHeader>(
@@ -165,6 +171,17 @@ async function applyAdminNameMigration(pool: Pool): Promise<void> {
       .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
     totalAffected += updPilot.affectedRows;
 
+    const [updPilotPiem] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE pilot_batches
+         SET observing_ae = 'piem'
+         WHERE LOWER(TRIM(COALESCE(normalized_observing_ae, ''))) = 'piem@anudip.org'
+           AND LOWER(TRIM(COALESCE(observing_ae, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy', 'piem')
+           AND CAST(COALESCE(observing_ae, '') AS BINARY) <> 'piem'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updPilotPiem.affectedRows;
+
     const [updControl] = await pool
       .query<mysql.ResultSetHeader>(
         `UPDATE control_batches
@@ -175,6 +192,17 @@ async function applyAdminNameMigration(pool: Pool): Promise<void> {
       )
       .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
     totalAffected += updControl.affectedRows;
+
+    const [updControlPiem] = await pool
+      .query<mysql.ResultSetHeader>(
+        `UPDATE control_batches
+         SET observing_ae = 'piem'
+         WHERE LOWER(TRIM(COALESCE(normalized_observing_ae, ''))) = 'piem@anudip.org'
+           AND LOWER(TRIM(COALESCE(observing_ae, ''))) IN ('admin', 'administrator', 'ae administrator', 'system administrator', 'arnab.roy', 'piem')
+           AND CAST(COALESCE(observing_ae, '') AS BINARY) <> 'piem'`
+      )
+      .catch(() => [{ affectedRows: 0 } as mysql.ResultSetHeader]);
+    totalAffected += updControlPiem.affectedRows;
 
     const [updAe] = await pool
       .query<mysql.ResultSetHeader>(
@@ -243,23 +271,57 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'file_upload_history'
               AND COLUMN_NAME = 'dataset_type'
               AND COLUMN_TYPE LIKE '%PILOT_BATCHES%'
-              AND COLUMN_TYPE LIKE '%CONTROL_BATCHES%') AS has_batch_enum,
+              AND COLUMN_TYPE LIKE '%CONTROL_BATCHES%'
+              AND COLUMN_TYPE LIKE '%AE_TRACKING%') AS has_batch_enum,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'status') AS has_task_status_col,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'linked_observation_id') AS has_linked_obs_col,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_task_mail_threads'
+              AND COLUMN_NAME = 'initial_task_ids_json') AS has_thread_initial_cols,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'task_type'
+              AND COLUMN_TYPE LIKE '%Interview%') AS has_interview_task_type,
            (SELECT COUNT(*)
             FROM users
             WHERE (
               LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
-              OR (
-                role = 'ADMIN'
-                AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator')
-              )
-            )
-            AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy') AS pending_admin_name_fixes`,
+              AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator', 'arnab.roy')
+              AND CAST(COALESCE(name, '') AS BINARY) <> 'arnab.roy'
+            ) OR (
+              LOWER(TRIM(email)) = 'piem@anudip.org'
+              AND LOWER(TRIM(COALESCE(name, ''))) IN ('', 'admin', 'ae administrator', 'system administrator', 'administrator', 'arnab.roy', 'piem')
+              AND CAST(COALESCE(name, '') AS BINARY) <> 'piem'
+            )) AS pending_admin_name_fixes`,
         REQUIRED_SCHEMA_TABLES
       );
       const tableCount = Number(checkRows[0]?.table_count || 0);
       const hasBatchEnum = Number(checkRows[0]?.has_batch_enum || 0);
+      const hasTaskStatusCol = Number(checkRows[0]?.has_task_status_col || 0);
+      const hasLinkedObsCol = Number(checkRows[0]?.has_linked_obs_col || 0);
+      const hasThreadInitialCols = Number(checkRows[0]?.has_thread_initial_cols || 0);
+      const hasInterviewTaskType = Number(checkRows[0]?.has_interview_task_type || 0);
       const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
-      if (tableCount >= REQUIRED_SCHEMA_TABLES.length && hasBatchEnum >= 1) {
+      if (
+        tableCount >= REQUIRED_SCHEMA_TABLES.length &&
+        hasBatchEnum >= 1 &&
+        hasTaskStatusCol >= 1 &&
+        hasLinkedObsCol >= 1 &&
+        hasThreadInitialCols >= 1 &&
+        hasInterviewTaskType >= 1
+      ) {
         if (pendingAdminNameFixes > 0) {
           await applyAdminNameMigration(pool);
         }
@@ -297,7 +359,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         }
       }
 
-      // Ensure existing tables include PILOT_BATCHES and CONTROL_BATCHES in dataset_type ENUMs
+      // Ensure existing tables include PILOT_BATCHES, CONTROL_BATCHES, and AE_TRACKING in dataset_type ENUMs
       const enumTables = [
         'file_upload_history',
         'upload_source_headers',
@@ -315,12 +377,85 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       for (const row of colRows) {
         const colType = String(row.COLUMN_TYPE || '');
         const tableName = String(row.TABLE_NAME || '');
-        if ((!colType.includes('PILOT_BATCHES') || !colType.includes('CONTROL_BATCHES')) && enumTables.includes(tableName)) {
+        if (
+          (!colType.includes('PILOT_BATCHES') || !colType.includes('CONTROL_BATCHES') || !colType.includes('AE_TRACKING')) &&
+          enumTables.includes(tableName)
+        ) {
           await conn.query(
             `ALTER TABLE ${tableName}
-             MODIFY COLUMN dataset_type ENUM('DBL_OBSERVATION', 'SESSION_SCHEDULED', 'AE_ALIGNMENT', 'PILOT_BATCHES', 'CONTROL_BATCHES') NOT NULL`
+             MODIFY COLUMN dataset_type ENUM('DBL_OBSERVATION', 'SESSION_SCHEDULED', 'AE_ALIGNMENT', 'PILOT_BATCHES', 'CONTROL_BATCHES', 'AE_TRACKING') NOT NULL`
           );
         }
+      }
+
+      // Ensure existing ae_daily_tasks table has status column
+      const [taskStatusRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'status'`
+      );
+      if (Number(taskStatusRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           ADD COLUMN status ENUM('Pending', 'Completed', 'Rescheduled') NOT NULL DEFAULT 'Pending' AFTER description,
+           ADD KEY idx_ae_tasks_status (status)`
+        );
+      } else {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled') NOT NULL DEFAULT 'Pending'`
+        );
+      }
+
+      // Ensure existing ae_daily_tasks table has linked_observation_id column
+      const [linkedObsRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'linked_observation_id'`
+      );
+      if (Number(linkedObsRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           ADD COLUMN linked_observation_id BIGINT UNSIGNED NULL AFTER task_type,
+           ADD KEY idx_ae_tasks_linked_obs (linked_observation_id)`
+        );
+      }
+
+      // Ensure ae_daily_tasks.task_type ENUM includes Interview
+      const [taskTypeRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COLUMN_TYPE
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'task_type'
+         LIMIT 1`
+      );
+      const currentTaskTypeCol = String(taskTypeRows[0]?.COLUMN_TYPE || '');
+      if (currentTaskTypeCol && !currentTaskTypeCol.includes('Interview')) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           MODIFY COLUMN task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Other Activity') NOT NULL`
+        );
+      }
+
+      // Ensure ae_task_mail_threads tracks start-of-day tasks for separating Additional Activity in reply emails
+      const [threadInitialRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_task_mail_threads'
+           AND COLUMN_NAME = 'initial_task_ids_json'`
+      );
+      if (Number(threadInitialRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_task_mail_threads
+           ADD COLUMN initial_sent_at_ms BIGINT UNSIGNED NULL AFTER last_mail_kind,
+           ADD COLUMN initial_task_ids_json JSON NULL AFTER initial_sent_at_ms`
+        );
       }
 
       await applyAdminNameMigration(pool);

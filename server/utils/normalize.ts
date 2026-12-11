@@ -42,7 +42,7 @@ const ADMIN_PLACEHOLDER_NAMES = new Set([
 export function canonicalizeUserDisplayName(
   email: string | null | undefined,
   name: string | null | undefined,
-  role?: string | null
+  _role?: string | null
 ): string {
   const normEmail = cleanString(email)?.toLowerCase() || '';
   const cleanedName = cleanString(name) || '';
@@ -59,8 +59,11 @@ export function canonicalizeUserDisplayName(
     return cleanedName;
   }
 
-  if (role === 'ADMIN' && isPlaceholder) {
-    return 'arnab.roy';
+  if (normEmail === 'piem@anudip.org') {
+    if (isPlaceholder || lowerName === 'arnab.roy' || lowerName === 'piem') {
+      return 'piem';
+    }
+    return cleanedName;
   }
 
   return cleanedName;

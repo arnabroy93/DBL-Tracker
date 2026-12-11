@@ -5,6 +5,7 @@ import authRoutes from './routes/authRoutes.ts';
 import uploadRoutes from './routes/uploadRoutes.ts';
 import analyticsRoutes from './routes/analyticsRoutes.ts';
 import recordsAndMatchingRoutes from './routes/recordsAndMatchingRoutes.ts';
+import taskRoutes from './routes/taskRoutes.ts';
 
 declare global {
   var _cachedApiApp: Express | undefined;
@@ -59,6 +60,7 @@ export function createApiApp(): Express {
   app.use('/api', uploadRoutes);
   app.use('/api', analyticsRoutes);
   app.use('/api', recordsAndMatchingRoutes);
+  app.use('/api', taskRoutes);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

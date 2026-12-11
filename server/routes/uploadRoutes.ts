@@ -125,6 +125,7 @@ const SLUG_TO_DATASET: Record<string, DatasetType> = {
   'ae-alignment': 'AE_ALIGNMENT',
   'pilot-batches': 'PILOT_BATCHES',
   'control-batches': 'CONTROL_BATCHES',
+  'ae-tracking': 'AE_TRACKING',
 };
 
 router.post(
@@ -594,6 +595,14 @@ router.post(
   handlePreviewUpload('CONTROL_BATCHES')
 );
 
+router.post(
+  '/uploads/ae-tracking',
+  requireAuth,
+  requireRole(['ADMIN']),
+  runSingleFileUpload,
+  handlePreviewUpload('AE_TRACKING')
+);
+
 router.post('/uploads/confirm', requireAuth, requireRole(['ADMIN']), async (req: AuthRequest, res: Response) => {
   try {
     if (!req.user) {
@@ -734,6 +743,68 @@ router.get('/uploads/control-batches', requireAuth, requireRole(['ADMIN', 'AE_MA
   } catch (err) {
     console.error('Control batches list error:', err);
     res.status(500).json({ error: 'Failed to retrieve control batches.' });
+  }
+});
+
+router.get('/uploads/ae-tracking', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (req: AuthRequest, res: Response) => {
+  try {
+    await ensureSchemaInitialized();
+    const pool = getPool();
+    const aeCtx = await loadAeIdentityContext(pool);
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit || 200)));
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT
+         t.id,
+         t.centre_code,
+         t.normalized_centre_code,
+         t.funder_name,
+         t.program_name,
+         t.assigned_trainers,
+         t.assigned_ae,
+         t.normalized_assigned_ae,
+         t.rm_sh_zh,
+         t.batch_code,
+         t.normalized_batch_code,
+         t.course_code,
+         DATE_FORMAT(t.batch_start_date, '%Y-%m-%d') AS batch_start_date,
+         DATE_FORMAT(t.batch_end_date, '%Y-%m-%d') AS batch_end_date,
+         t.batch_status,
+         t.batch_validation_status,
+         t.student_code,
+         t.enrollment_status,
+         t.dropout_modified,
+         t.validation_status_student_wise,
+         t.validation_done_by,
+         t.upload_id,
+         DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+       FROM ae_tracking_sheet t
+       WHERE t.is_active = 1
+       ORDER BY t.id DESC
+       LIMIT ?`,
+      [limit]
+    );
+    const [countRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT
+         COUNT(*) AS total,
+         COUNT(DISTINCT normalized_batch_code) AS distinct_batches
+       FROM ae_tracking_sheet
+       WHERE is_active = 1`
+    );
+    const enriched = rows.map((r) => {
+      const rawAe = String(r.assigned_ae || r.normalized_assigned_ae || '');
+      return {
+        ...r,
+        ae_name: rawAe ? aeCtx.getAeDisplayName(rawAe) || rawAe : null,
+      };
+    });
+    res.json({
+      aeTrackingRows: enriched,
+      totalCount: Number(countRows[0]?.total || 0),
+      distinctBatchesCount: Number(countRows[0]?.distinct_batches || 0),
+    });
+  } catch (err) {
+    console.error('AE tracking sheet list error:', err);
+    res.status(500).json({ error: 'Failed to retrieve AE Tracking Sheet records.' });
   }
 });
 

@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { getPool } from '../db/pool.ts';
+import { ensureSchemaInitialized, getPool } from '../db/pool.ts';
 import { type AuthUser } from '../utils/auth.ts';
 import { cleanString, normalizeAeEmail, normalizeCode, normalizeEmail } from '../utils/normalize.ts';
 import { type AeIdentityContext, type BatchCategory, loadAeIdentityContext } from './aeIdentityService.ts';
@@ -470,7 +470,7 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
     aeEmail: string;
     aeName: string;
     dblObservations: number;
-    nonDblObservations: number;
+    otherObservations: number;
     totalObservations: number;
     pilotObservations: number;
     controlObservations: number;
@@ -509,10 +509,21 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
     }
 
     const dblObservations = pilotObservations + controlObservations;
-    const nonDblObservations = Math.max(0, totalObsForAe - dblObservations);
+    const otherObservations = Math.max(0, totalObsForAe - dblObservations);
 
     const trAeClause = getAeKeysClause('tr.normalized_ae_email', user.email, aeCtx);
     const amAeClause = getAeKeysClause('normalized_ae_email', user.email, aeCtx);
+    const sessDateClauses: string[] = [];
+    const sessDateParams: unknown[] = [];
+    if (effectiveFilters.startDate) {
+      sessDateClauses.push('s.slot_date >= ?');
+      sessDateParams.push(effectiveFilters.startDate);
+    }
+    if (effectiveFilters.endDate) {
+      sessDateClauses.push('s.slot_date <= ?');
+      sessDateParams.push(effectiveFilters.endDate);
+    }
+    const sessDateSql = sessDateClauses.length > 0 ? `AND ${sessDateClauses.join(' AND ')}` : '';
     const [aeSessBatchRows] = await pool.query<mysql.RowDataPacket[]>(
       `SELECT DISTINCT
          s.normalized_batch_code AS batch_code,
@@ -521,6 +532,7 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
        LEFT JOIN trainers tr ON tr.id = s.trainer_id
        WHERE s.is_active = 1
          AND s.normalized_batch_code IS NOT NULL
+         ${sessDateSql}
          AND (
            ${trAeClause.sql}
            OR s.normalized_trainer_email IN (
@@ -529,7 +541,7 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
              WHERE is_active = 1 AND normalized_email IS NOT NULL AND ${amAeClause.sql}
            )
          )`,
-      [...trAeClause.params, ...amAeClause.params]
+      [...sessDateParams, ...trAeClause.params, ...amAeClause.params]
     );
 
     const aePilotSet = new Set(aeSummary?.pilotBatchCodes || []);
@@ -542,6 +554,9 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
       if (aePilotSet.has(normBatch) || aeControlSet.has(normBatch)) continue;
       const tag = aeCtx.getBatchTag(normBatch, row.centre_code ? String(row.centre_code) : null);
       if (tag && (tag.isPilot || tag.isControl)) continue;
+      const isGlobalPilot = aeCtx.pilotBatches.some((pb) => normalizeCode(pb.normalizedBatchCode) === normBatch);
+      const isGlobalControl = aeCtx.controlBatches.some((cb) => normalizeCode(cb.normalizedBatchCode) === normBatch);
+      if (isGlobalPilot || isGlobalControl) continue;
       nonPilotBatchSet.add(normBatch);
     }
 
@@ -549,7 +564,7 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
       aeEmail: aeKey,
       aeName: aeCtx.getAeDisplayName(aeKey) || user.name,
       dblObservations,
-      nonDblObservations,
+      otherObservations,
       totalObservations: totalObsForAe,
       pilotObservations,
       controlObservations,
@@ -558,6 +573,74 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
       nonPilotBatchesCount: nonPilotBatchSet.size,
     };
   }
+
+  // Compute portal-wide Pilot, Control, and Other Batch counts respecting current filters
+  const [dashBatchRows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT DISTINCT
+       o.normalized_batch_code AS batch_code,
+       o.normalized_centre_code AS centre_code
+     FROM dbl_observations o
+     ${OBS_JOINS}
+     WHERE ${whereSql} AND o.normalized_batch_code IS NOT NULL
+     UNION
+     SELECT DISTINCT
+       s.normalized_batch_code AS batch_code,
+       s.normalized_centre_code AS centre_code
+     FROM scheduled_sessions s
+     LEFT JOIN trainers tr ON tr.id = s.trainer_id
+     WHERE ${sessWhere} AND s.normalized_batch_code IS NOT NULL`,
+    [...params, ...sessParams]
+  );
+
+  const dashPilotSet = new Set<string>();
+  const dashControlSet = new Set<string>();
+  const dashOtherSet = new Set<string>();
+
+  if (!isAeMemberUser) {
+    for (const pb of aeCtx.pilotBatches) {
+      const norm = normalizeCode(pb.normalizedBatchCode);
+      if (norm) dashPilotSet.add(norm);
+    }
+    for (const cb of aeCtx.controlBatches) {
+      const norm = normalizeCode(cb.normalizedBatchCode);
+      if (norm) dashControlSet.add(norm);
+    }
+  } else if (aeMemberDashboard) {
+    const aeSummary = aeCtx.getAeBatchSummary(aeMemberDashboard.aeEmail);
+    for (const b of aeSummary?.pilotBatchCodes || []) {
+      const norm = normalizeCode(b);
+      if (norm) dashPilotSet.add(norm);
+    }
+    for (const b of aeSummary?.controlBatchCodes || []) {
+      const norm = normalizeCode(b);
+      if (norm) dashControlSet.add(norm);
+    }
+  }
+
+  for (const r of dashBatchRows) {
+    const batchCode = r.batch_code ? String(r.batch_code) : null;
+    const centreCode = r.centre_code ? String(r.centre_code) : null;
+    const normBatch = normalizeCode(batchCode);
+    if (!normBatch) continue;
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+    if (tag?.isPilot) {
+      dashPilotSet.add(normBatch);
+    } else if (tag?.isControl) {
+      dashControlSet.add(normBatch);
+    } else {
+      const isGlobalPilot = aeCtx.pilotBatches.some((pb) => normalizeCode(pb.normalizedBatchCode) === normBatch);
+      const isGlobalControl = aeCtx.controlBatches.some((cb) => normalizeCode(cb.normalizedBatchCode) === normBatch);
+      if (isGlobalPilot) {
+        dashPilotSet.add(normBatch);
+      } else if (isGlobalControl) {
+        dashControlSet.add(normBatch);
+      } else {
+        dashOtherSet.add(normBatch);
+      }
+    }
+  }
+  for (const b of dashPilotSet) dashOtherSet.delete(b);
+  for (const b of dashControlSet) dashOtherSet.delete(b);
 
   return {
     kpis: {
@@ -573,6 +656,9 @@ export async function getDashboardSummary(filters: AnalyticsFilters, user: AuthU
       eligibleConductedClasses: eligible,
       uniqueObservedSessions: uniqueObserved,
       observationCoveragePercentage: coveragePct,
+      pilotBatchesCount: dashPilotSet.size,
+      controlBatchesCount: dashControlSet.size,
+      otherBatchesCount: dashOtherSet.size,
     },
     aeMemberDashboard,
     charts: {
@@ -883,7 +969,7 @@ export async function getAeMemberAnalytics(
       const pilotObservations = obsPc?.pilot ?? 0;
       const controlObservations = obsPc?.control ?? 0;
       const dblObservations = pilotObservations + controlObservations;
-      const nonDblObservations = Math.max(0, m.totalObservations - dblObservations);
+      const otherObservations = Math.max(0, m.totalObservations - dblObservations);
 
       return {
         aeEmail: m.aeEmail,
@@ -906,7 +992,7 @@ export async function getAeMemberAnalytics(
         pilotObservations,
         controlObservations,
         dblObservations,
-        nonDblObservations,
+        otherObservations,
         trainerBreakdown: breakdownMap.get(m.aeEmail) || [],
         monthlyTrend: trend,
       };
@@ -1234,7 +1320,7 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
           pilotObservations: 0,
           controlObservations: 0,
           dblObservations: 0,
-          nonDblObservations: 0,
+          otherObservations: 0,
           trainerBreakdown: [],
           monthlyTrend: [],
         });
@@ -1277,7 +1363,7 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
             pilotObservations: 0,
             controlObservations: 0,
             dblObservations: 0,
-            nonDblObservations: 0,
+            otherObservations: 0,
             trainerBreakdown: [],
             monthlyTrend: [],
           });
@@ -1657,7 +1743,7 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
     const pilotObservations = ae.pilotObservations ?? 0;
     const controlObservations = ae.controlObservations ?? 0;
     const dblObservation = pilotObservations + controlObservations;
-    const nonDblObservation = Math.max(0, observationDone - dblObservation);
+    const otherObservation = Math.max(0, observationDone - dblObservation);
     const expectedObservation = expectedPerAeDetailed;
     const laggingBehind = Math.max(0, expectedObservation - observationDone);
     const observationPctAchieved =
@@ -1678,12 +1764,78 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
       workingDayConsider: detailedPeriod.workingDayConsider,
       expectedObservation,
       dblObservation,
-      nonDblObservation,
+      otherObservation,
       observationDone,
       laggingBehind,
       observationPctAchieved,
     };
   });
+
+  const batchCodeRows = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT DISTINCT
+       o.normalized_batch_code AS batch_code,
+       o.normalized_centre_code AS centre_code
+     FROM dbl_observations o
+     ${OBS_JOINS}
+     WHERE ${whereSql} AND o.normalized_batch_code IS NOT NULL
+     UNION
+     SELECT DISTINCT
+       s.normalized_batch_code AS batch_code,
+       s.normalized_centre_code AS centre_code
+     FROM scheduled_sessions s
+     LEFT JOIN trainers tr ON tr.id = s.trainer_id
+     WHERE ${sessWhere} AND s.normalized_batch_code IS NOT NULL`,
+    [...params, ...sessParams]
+  ).then(res => res[0]).catch(() => [] as mysql.RowDataPacket[]);
+
+  const pilotBatchSet = new Set<string>();
+  const controlBatchSet = new Set<string>();
+  const otherBatchSet = new Set<string>();
+
+  for (const ae of aeMembers) {
+    const batchSummary = aeCtx.getAeBatchSummary(ae.aeEmail);
+    if (batchSummary) {
+      for (const b of batchSummary.pilotBatchCodes) {
+        const norm = normalizeCode(b);
+        if (norm) pilotBatchSet.add(norm);
+      }
+      for (const b of batchSummary.controlBatchCodes) {
+        const norm = normalizeCode(b);
+        if (norm) controlBatchSet.add(norm);
+      }
+    }
+  }
+
+  for (const r of batchCodeRows) {
+    const batchCode = r.batch_code ? String(r.batch_code) : null;
+    const centreCode = r.centre_code ? String(r.centre_code) : null;
+    const normBatch = normalizeCode(batchCode);
+    if (!normBatch) continue;
+
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+    if (tag && tag.isPilot) {
+      pilotBatchSet.add(normBatch);
+    } else if (tag && tag.isControl) {
+      controlBatchSet.add(normBatch);
+    } else {
+      const isGlobalPilot = aeCtx.pilotBatches.some(pb => normalizeCode(pb.normalizedBatchCode) === normBatch);
+      const isGlobalControl = aeCtx.controlBatches.some(cb => normalizeCode(cb.normalizedBatchCode) === normBatch);
+      if (isGlobalPilot) {
+        pilotBatchSet.add(normBatch);
+      } else if (isGlobalControl) {
+        controlBatchSet.add(normBatch);
+      } else {
+        otherBatchSet.add(normBatch);
+      }
+    }
+  }
+
+  for (const b of pilotBatchSet) otherBatchSet.delete(b);
+  for (const b of controlBatchSet) otherBatchSet.delete(b);
+
+  const pilotBatchCount = pilotBatchSet.size;
+  const controlBatchCount = controlBatchSet.size;
+  const otherBatchCount = otherBatchSet.size;
 
   return {
     aeMembers,
@@ -1708,18 +1860,21 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
       weekendDays: dayBreakdown.weekendDays,
       cappedExtraDays: dayBreakdown.cappedExtraDays,
       totalCalendarDays: dayBreakdown.totalCalendarDays,
+      pilotBatchCount,
+      controlBatchCount,
+      otherBatchCount,
     },
   };
 }
 
 export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthUser) {
+  await ensureSchemaInitialized();
   const pool = getPool();
   const aeCtx = await loadAeIdentityContext(pool);
-  const { whereSql, params } = buildObservationWhere(filters, user, aeCtx);
-  const sessFilters: AnalyticsFilters =
-    user.role === 'AE_MEMBER' && !filters.aeMember
-      ? { ...filters, aeMember: user.email }
-      : filters;
+  const effectiveFilters: AnalyticsFilters =
+    user.role === 'AE_MEMBER' ? { ...filters, aeMember: user.email } : filters;
+  const { whereSql, params } = buildObservationWhere(effectiveFilters, user, aeCtx);
+  const sessFilters = effectiveFilters;
   const { whereSql: sessWhere, params: sessParams } = buildSessionWhere(sessFilters, aeCtx);
 
   const [metaRows] = await pool.query<mysql.RowDataPacket[]>(
@@ -1773,6 +1928,7 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
        COALESCE(MAX(tr.centre_code), MAX(s.centre_code)) AS centre_code,
        s.normalized_batch_code AS batch_code,
        s.normalized_centre_code AS norm_centre_code,
+       GROUP_CONCAT(DISTINCT NULLIF(TRIM(s.batch_status), '') ORDER BY s.slot_date DESC SEPARATOR '|||') AS batch_statuses,
        COUNT(*) AS scheduled_classes,
        SUM(CASE WHEN ${ELIGIBLE_CONDUCTED_SQL} THEN 1 ELSE 0 END) AS conducted_classes
      FROM scheduled_sessions s
@@ -1840,6 +1996,7 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
            COALESCE(MAX(tr.centre_code), MAX(s.centre_code)) AS centre_code,
            s.normalized_batch_code AS batch_code,
            s.normalized_centre_code AS norm_centre_code,
+           GROUP_CONCAT(DISTINCT NULLIF(TRIM(s.batch_status), '') ORDER BY s.slot_date DESC SEPARATOR '|||') AS batch_statuses,
            COUNT(*) AS scheduled_classes,
            SUM(CASE WHEN ${ELIGIBLE_CONDUCTED_SQL} THEN 1 ELSE 0 END) AS conducted_classes
          FROM scheduled_sessions s
@@ -1852,20 +2009,97 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
     }
   }
 
+  // Authoritative Batch Status from uploaded AE Tracking Sheet (fallback to scheduled_sessions if missing)
+  const [trackingBatchStatusRows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT
+       normalized_batch_code AS batch_code,
+       normalized_centre_code AS centre_code,
+       GROUP_CONCAT(DISTINCT NULLIF(TRIM(batch_status), '') ORDER BY id DESC SEPARATOR '|||') AS batch_statuses
+     FROM ae_tracking_sheet
+     WHERE is_active = 1
+       AND normalized_batch_code IS NOT NULL
+       AND batch_status IS NOT NULL
+       AND TRIM(batch_status) <> ''
+     GROUP BY normalized_batch_code, normalized_centre_code`
+  );
+  const trackingExactStatusMap = new Map<string, string[]>();
+  const trackingBatchStatusMap = new Map<string, Set<string>>();
+  for (const row of trackingBatchStatusRows) {
+    const bc = row.batch_code ? String(row.batch_code) : '';
+    const cc = row.centre_code ? String(row.centre_code) : '';
+    if (!bc || !row.batch_statuses) continue;
+    const parts = String(row.batch_statuses)
+      .split('|||')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (parts.length === 0) continue;
+    if (cc) {
+      trackingExactStatusMap.set(`${bc}::${cc}`, parts);
+    }
+    if (!trackingBatchStatusMap.has(bc)) {
+      trackingBatchStatusMap.set(bc, new Set());
+    }
+    const bucket = trackingBatchStatusMap.get(bc)!;
+    for (const p of parts) bucket.add(p);
+  }
+
+  const [allBatchStatusRows] = await pool.query<mysql.RowDataPacket[]>(
+    `SELECT
+       normalized_batch_code AS batch_code,
+       GROUP_CONCAT(DISTINCT NULLIF(TRIM(batch_status), '') ORDER BY slot_date DESC SEPARATOR '|||') AS batch_statuses
+     FROM scheduled_sessions
+     WHERE is_active = 1
+       AND normalized_batch_code IS NOT NULL
+       AND batch_status IS NOT NULL
+       AND TRIM(batch_status) <> ''
+     GROUP BY normalized_batch_code`
+  );
+  const fallbackBatchStatusMap = new Map<string, string[]>();
+  for (const row of allBatchStatusRows) {
+    const bc = row.batch_code ? String(row.batch_code) : '';
+    if (!bc || !row.batch_statuses) continue;
+    const parts = String(row.batch_statuses)
+      .split('|||')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (parts.length > 0) fallbackBatchStatusMap.set(bc, parts);
+  }
+
+  const resolveBatchStatuses = (
+    batchCode: string | null,
+    normCentreCode: string | null,
+    sessionRowStatuses: string[]
+  ): string[] => {
+    if (batchCode) {
+      if (normCentreCode) {
+        const exact = trackingExactStatusMap.get(`${batchCode}::${normCentreCode}`);
+        if (exact && exact.length > 0) return exact;
+      }
+      const byBatch = trackingBatchStatusMap.get(batchCode);
+      if (byBatch && byBatch.size > 0) return Array.from(byBatch);
+    }
+    if (sessionRowStatuses.length > 0) return sessionRowStatuses;
+    if (batchCode) return fallbackBatchStatusMap.get(batchCode) || [];
+    return [];
+  };
+
   interface TrainerAccum {
     trainerEmail: string;
     trainerName: string;
     employeeCode: string | null;
     state: string | null;
     centreCode: string | null;
+    rawPilotBatchStatuses: Set<string>;
     rawPilotScheduled: number;
     rawPilotConducted: number;
     rawPilotObsCount: number;
     rawPilotObservers: Set<string>;
+    rawControlBatchStatuses: Set<string>;
     rawControlScheduled: number;
     rawControlConducted: number;
     rawControlObsCount: number;
     rawControlObservers: Set<string>;
+    rawOtherBatchStatuses: Set<string>;
     rawOtherScheduled: number;
     rawOtherConducted: number;
     rawOtherObsCount: number;
@@ -1891,14 +2125,17 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
         employeeCode: meta?.employeeCode || cleanString(rowEmpCode),
         state: meta?.state || cleanString(rowState),
         centreCode: meta?.centreCode || cleanString(rowCentre),
+        rawPilotBatchStatuses: new Set(),
         rawPilotScheduled: 0,
         rawPilotConducted: 0,
         rawPilotObsCount: 0,
         rawPilotObservers: new Set(),
+        rawControlBatchStatuses: new Set(),
         rawControlScheduled: 0,
         rawControlConducted: 0,
         rawControlObsCount: 0,
         rawControlObservers: new Set(),
+        rawOtherBatchStatuses: new Set(),
         rawOtherScheduled: 0,
         rawOtherConducted: 0,
         rawOtherObsCount: 0,
@@ -1931,14 +2168,24 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
     const tag = aeCtx.getBatchTag(batchCode, centreCode);
     const scheduled = Number(s.scheduled_classes || 0);
     const conducted = Number(s.conducted_classes || 0);
+    const rawSessStatuses = s.batch_statuses
+      ? String(s.batch_statuses)
+          .split('|||')
+          .map((v) => v.trim())
+          .filter(Boolean)
+      : [];
+    const rowStatuses = resolveBatchStatuses(batchCode, centreCode, rawSessStatuses);
 
     if (tag?.isPilot) {
+      for (const st of rowStatuses) entry.rawPilotBatchStatuses.add(st);
       entry.rawPilotScheduled += scheduled;
       entry.rawPilotConducted += conducted;
     } else if (tag?.isControl) {
+      for (const st of rowStatuses) entry.rawControlBatchStatuses.add(st);
       entry.rawControlScheduled += scheduled;
       entry.rawControlConducted += conducted;
     } else {
+      for (const st of rowStatuses) entry.rawOtherBatchStatuses.add(st);
       entry.rawOtherScheduled += scheduled;
       entry.rawOtherConducted += conducted;
     }
@@ -1954,14 +2201,18 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
     const obsCount = Number(o.obs_count || 0);
     const rawObserver = cleanString(o.observer_email);
     const observerDisplay = rawObserver ? aeCtx.getAeDisplayName(rawObserver) || rawObserver : null;
+    const resolvedStatuses = resolveBatchStatuses(batchCode, centreCode, []);
 
     if (tag?.isPilot) {
+      for (const st of resolvedStatuses) entry.rawPilotBatchStatuses.add(st);
       entry.rawPilotObsCount += obsCount;
       if (observerDisplay) entry.rawPilotObservers.add(observerDisplay);
     } else if (tag?.isControl) {
+      for (const st of resolvedStatuses) entry.rawControlBatchStatuses.add(st);
       entry.rawControlObsCount += obsCount;
       if (observerDisplay) entry.rawControlObservers.add(observerDisplay);
     } else {
+      for (const st of resolvedStatuses) entry.rawOtherBatchStatuses.add(st);
       entry.rawOtherObsCount += obsCount;
       if (observerDisplay) entry.rawOtherObservers.add(observerDisplay);
     }
@@ -1974,12 +2225,14 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
       !inPilot &&
       (entry.rawControlScheduled > 0 || entry.rawControlConducted > 0 || entry.rawControlObsCount > 0);
 
+    const pilotBatchStatus = inPilot ? Array.from(entry.rawPilotBatchStatuses) : [];
     const pilotBatchScheduled = inPilot ? entry.rawPilotScheduled : 0;
     const pilotBatchConducted = inPilot ? entry.rawPilotConducted : 0;
     const pilotBatchObservations = inPilot ? entry.rawPilotObsCount : 0;
     const pilotBatchObservedBy = inPilot ? Array.from(entry.rawPilotObservers).sort() : [];
 
     // If trainer already is in Pilot Batch, don't consider under Control Batch
+    const controlBatchStatus = inControl ? Array.from(entry.rawControlBatchStatuses) : [];
     const controlBatchScheduled = inControl ? entry.rawControlScheduled : 0;
     const controlBatchConducted = inControl ? entry.rawControlConducted : 0;
     const controlBatchObservations = inControl ? entry.rawControlObsCount : 0;
@@ -1987,6 +2240,7 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
 
     // If trainer already is in Pilot Batch or Control Batch, don't consider under Other Batch
     const inOther = !inPilot && !inControl;
+    const otherBatchStatus = inOther ? Array.from(entry.rawOtherBatchStatuses) : [];
     const otherBatchScheduled = inOther ? entry.rawOtherScheduled : 0;
     const otherBatchConducted = inOther ? entry.rawOtherConducted : 0;
     const otherBatchObservations = inOther ? entry.rawOtherObsCount : 0;
@@ -1999,14 +2253,17 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
       state: entry.state,
       centreCode: entry.centreCode,
       trainerCategory: inPilot ? ('Pilot' as const) : inControl ? ('Control' as const) : ('Other' as const),
+      pilotBatchStatus,
       pilotBatchScheduled,
       pilotBatchConducted,
       pilotBatchObservations,
       pilotBatchObservedBy,
+      controlBatchStatus,
       controlBatchScheduled,
       controlBatchConducted,
       controlBatchObservations,
       controlBatchObservedBy,
+      otherBatchStatus,
       otherBatchScheduled,
       otherBatchConducted,
       otherBatchObservations,
@@ -2292,6 +2549,7 @@ export async function getSessionMonitoringSummary(
   page = 1,
   pageSize = 25
 ) {
+  await ensureSchemaInitialized();
   const pool = getPool();
   const aeCtx = await loadAeIdentityContext(pool);
   const { whereSql, params } = buildSessionWhere(filters, aeCtx);
@@ -2324,7 +2582,8 @@ export async function getSessionMonitoringSummary(
     `SELECT
        s.id, DATE_FORMAT(s.slot_date, '%Y-%m-%d') AS slot_date, s.trainer_email,
        COALESCE(MAX(tr.name), s.trainer_email) AS trainer_name,
-       s.batch_code, s.centre_code, s.program_name, s.batch_status, s.actual_status,
+       s.batch_code, s.normalized_batch_code, s.centre_code, s.normalized_centre_code,
+       s.program_name, s.batch_status, s.actual_status,
        s.scheduled_start_time, s.actual_start_time, s.scheduled_end_time, s.actual_end_time,
        s.form_status,
        COUNT(m.id) AS observation_count,
@@ -2339,6 +2598,48 @@ export async function getSessionMonitoringSummary(
     [...params, pageSize, offset]
   );
 
+  const batchCodes = Array.from(
+    new Set(
+      sessionRows
+        .map((r) => (r.normalized_batch_code ? String(r.normalized_batch_code) : normalizeCode(r.batch_code)))
+        .filter((v): v is string => Boolean(v))
+    )
+  );
+  const trackingExact = new Map<string, string>();
+  const trackingByBatch = new Map<string, string>();
+  if (batchCodes.length > 0) {
+    const placeholders = batchCodes.map(() => '?').join(', ');
+    const [trkRows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT
+         normalized_batch_code AS batch_code,
+         normalized_centre_code AS centre_code,
+         GROUP_CONCAT(DISTINCT NULLIF(TRIM(batch_status), '') ORDER BY id DESC SEPARATOR ', ') AS batch_statuses
+       FROM ae_tracking_sheet
+       WHERE is_active = 1
+         AND normalized_batch_code IN (${placeholders})
+         AND batch_status IS NOT NULL
+         AND TRIM(batch_status) <> ''
+       GROUP BY normalized_batch_code, normalized_centre_code`,
+      batchCodes
+    );
+    const aggByBatch = new Map<string, Set<string>>();
+    for (const tr of trkRows) {
+      const bc = tr.batch_code ? String(tr.batch_code) : '';
+      const cc = tr.centre_code ? String(tr.centre_code) : '';
+      const bs = tr.batch_statuses ? String(tr.batch_statuses).trim() : '';
+      if (!bc || !bs) continue;
+      if (cc) trackingExact.set(`${bc}::${cc}`, bs);
+      if (!aggByBatch.has(bc)) aggByBatch.set(bc, new Set());
+      for (const part of bs.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed) aggByBatch.get(bc)!.add(trimmed);
+      }
+    }
+    for (const [bc, set] of aggByBatch.entries()) {
+      trackingByBatch.set(bc, Array.from(set).join(', '));
+    }
+  }
+
   return {
     summary: {
       totalScheduledClasses: totalScheduled,
@@ -2351,12 +2652,25 @@ export async function getSessionMonitoringSummary(
       observationCoveragePercentage: coveragePct,
     },
     rows: sessionRows.map((r) => {
+      const normBatch = r.normalized_batch_code
+        ? String(r.normalized_batch_code)
+        : normalizeCode(r.batch_code);
+      const normCentre = r.normalized_centre_code
+        ? String(r.normalized_centre_code)
+        : normalizeCode(r.centre_code);
+      const trackingStatus =
+        normBatch && normCentre
+          ? trackingExact.get(`${normBatch}::${normCentre}`) || trackingByBatch.get(normBatch)
+          : normBatch
+            ? trackingByBatch.get(normBatch)
+            : undefined;
       const batchTag = aeCtx.getBatchTag(
         r.batch_code ? String(r.batch_code) : null,
         r.centre_code ? String(r.centre_code) : null
       );
       return {
         ...r,
+        batch_status: trackingStatus || r.batch_status,
         observation_count: Number(r.observation_count || 0),
         batch_category: batchTag ? batchTag.batchCategory : null,
         observing_ae_name: batchTag && batchTag.aeNames.length > 0 ? batchTag.aeNames.join(', ') : null,

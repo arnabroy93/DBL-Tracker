@@ -49,6 +49,23 @@ interface PilotBatchRow {
   created_at: string;
 }
 
+interface AeTrackingRow {
+  id: number;
+  centre_code: string | null;
+  program_name: string | null;
+  assigned_trainers: string | null;
+  assigned_ae: string | null;
+  ae_name?: string | null;
+  batch_code: string;
+  course_code: string | null;
+  batch_status: string | null;
+  batch_validation_status: string | null;
+  student_code: string | null;
+  enrollment_status: string | null;
+  validation_status_student_wise: string | null;
+  created_at: string;
+}
+
 interface UploadDataPageProps {
   user: AuthUser;
   onDataMutated: () => void;
@@ -114,6 +131,14 @@ const DATASET_CARDS: Array<{
     expectedCount: 3,
     keyColumns: 'Centre Code, Batch Code, Observing AE (AE Name)',
   },
+  {
+    type: 'AE_TRACKING',
+    slug: 'ae-tracking',
+    title: 'AE TRACKING SHEET',
+    subtitle: 'Upload AE tracking & batch/student validation master sheet (.xlsx, .xls, .csv)',
+    expectedCount: 33,
+    keyColumns: 'Center Code, Batch Code, Batch Status, Assigned Trainers, Assigned AE, Student Code',
+  },
 ];
 
 export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
@@ -131,6 +156,9 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
   const [pilotBatchesTotal, setPilotBatchesTotal] = useState(0);
   const [controlBatches, setControlBatches] = useState<PilotBatchRow[]>([]);
   const [controlBatchesTotal, setControlBatchesTotal] = useState(0);
+  const [aeTrackingRows, setAeTrackingRows] = useState<AeTrackingRow[]>([]);
+  const [aeTrackingTotal, setAeTrackingTotal] = useState(0);
+  const [aeTrackingBatches, setAeTrackingBatches] = useState(0);
   const [inspectModal, setInspectModal] = useState<{
     upload: Record<string, unknown>;
     sourceHeaders: Array<Record<string, unknown>>;
@@ -141,16 +169,20 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
 
   const loadHistory = async () => {
     try {
-      const [histRes, pilotRes, controlRes] = await Promise.all([
+      const [histRes, pilotRes, controlRes, trackingRes] = await Promise.all([
         apiFetch<{ uploads: UploadHistoryRow[] }>('/api/uploads/history'),
         apiFetch<{ pilotBatches: PilotBatchRow[]; totalCount: number }>('/api/uploads/pilot-batches'),
         apiFetch<{ controlBatches: PilotBatchRow[]; totalCount: number }>('/api/uploads/control-batches'),
+        apiFetch<{ aeTrackingRows: AeTrackingRow[]; totalCount: number; distinctBatchesCount: number }>('/api/uploads/ae-tracking'),
       ]);
       setHistory(histRes.uploads);
       setPilotBatches(pilotRes.pilotBatches || []);
       setPilotBatchesTotal(pilotRes.totalCount || 0);
       setControlBatches(controlRes.controlBatches || []);
       setControlBatchesTotal(controlRes.totalCount || 0);
+      setAeTrackingRows(trackingRes.aeTrackingRows || []);
+      setAeTrackingTotal(trackingRes.totalCount || 0);
+      setAeTrackingBatches(trackingRes.distinctBatchesCount || 0);
     } catch {
       // handled silently if empty
     }
@@ -402,8 +434,8 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
         </div>
       )}
 
-      {/* Five Separate Upload Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+      {/* Six Separate Upload Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-4">
         {DATASET_CARDS.map((card) => {
           const isParsing = uploadingType === card.type;
           return (
@@ -936,6 +968,58 @@ export function UploadDataPage({ user, onDataMutated }: UploadDataPageProps) {
           )}
         </section>
       </div>
+
+      {/* Active AE Tracking Sheet Preview Table */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">Active AE Tracking Sheet in MySQL</h2>
+            <p className="text-xs text-slate-500">
+              Primary source for Batch Status across reports ({aeTrackingTotal} total active · {aeTrackingBatches} batches)
+            </p>
+          </div>
+        </div>
+
+        {aeTrackingRows.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">
+            <FileSpreadsheet className="w-7 h-7 text-slate-300 mx-auto mb-2" />
+            No AE Tracking Sheet uploaded yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto max-h-96">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-y border-slate-200 text-slate-600 sticky top-0">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Center Code</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Batch Code</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Batch Status</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Programname</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Assigned Trainers</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Assigned AE</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Student Code</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Enrollment Status</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Validation Status (Student)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {aeTrackingRows.map((row) => (
+                  <tr key={row.id} className="hover:bg-slate-50">
+                    <td className="px-3 py-2 font-mono text-slate-800 whitespace-nowrap">{row.centre_code || '—'}</td>
+                    <td className="px-3 py-2 font-mono font-semibold text-slate-900 whitespace-nowrap">{row.batch_code}</td>
+                    <td className="px-3 py-2 text-slate-800 font-medium whitespace-nowrap">{row.batch_status || '—'}</td>
+                    <td className="px-3 py-2 text-slate-700 max-w-[180px] truncate">{row.program_name || '—'}</td>
+                    <td className="px-3 py-2 text-slate-700 max-w-[180px] truncate">{row.assigned_trainers || '—'}</td>
+                    <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{row.ae_name || row.assigned_ae || '—'}</td>
+                    <td className="px-3 py-2 font-mono text-slate-700 whitespace-nowrap">{row.student_code || '—'}</td>
+                    <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{row.enrollment_status || '—'}</td>
+                    <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{row.validation_status_student_wise || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Inspect Upload Headers & Logs Modal */}
       {inspectModal && (

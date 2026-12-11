@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   UploadCloud,
   ClipboardList,
+  ClipboardCheck,
   Users,
   UserCheck,
   CalendarClock,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, GlobalFilters, NavSection } from '../types/index.ts';
+import { DblLensLogo, DblLensMark } from './DblLensLogo.tsx';
 
 interface LayoutProps {
   user: AuthUser;
@@ -29,6 +31,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentTyp
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'uploads', label: 'Upload & Data Management', icon: UploadCloud },
   { id: 'observations', label: 'DBL Observation Records', icon: ClipboardList },
+  { id: 'task-management', label: 'Task Management', icon: ClipboardCheck },
   { id: 'ae-members', label: 'AE Member Performance', icon: Users },
   { id: 'trainers', label: 'Trainer Observation Report', icon: UserCheck },
   { id: 'sessions', label: 'Session & Class Monitoring', icon: CalendarClock },
@@ -54,7 +57,7 @@ export const EMPTY_FILTERS: GlobalFilters = {
   matchingStatus: '',
 };
 
-const AE_MEMBER_SECTIONS = new Set<NavSection>(['dashboard', 'ae-members', 'sessions', 'centre-state']);
+const AE_MEMBER_SECTIONS = new Set<NavSection>(['dashboard', 'task-management', 'ae-members', 'trainers']);
 
 export function Layout({
   user,
@@ -107,15 +110,11 @@ export function Layout({
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
         <div className="px-5 py-4 border-b border-slate-200">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-bold text-xs shrink-0">
-              DT
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-slate-900 tracking-tight truncate">DBL TRACKER</div>
-              <div className="text-[11px] text-slate-500 truncate">Academic Excellence Intelligence</div>
-            </div>
-          </div>
+          <DblLensLogo
+            variant="light"
+            size="sm"
+            subtitle="DBL & Task Management"
+          />
         </div>
 
         {renderNavLinks()}
@@ -141,15 +140,17 @@ export function Layout({
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/40" onClick={() => setMobileMenuOpen(false)} />
           <aside className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col border-r border-slate-200 z-10">
-            <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <div className="text-sm font-bold text-slate-900">DBL TRACKER</div>
-                <div className="text-[11px] text-slate-500">Anudip Foundation</div>
-              </div>
+            <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <DblLensLogo
+                variant="light"
+                size="sm"
+                subtitle="Anudip Foundation"
+              />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 shrink-0"
+                aria-label="Close navigation menu"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -184,9 +185,10 @@ export function Layout({
               >
                 <Menu className="w-4 h-4" />
               </button>
+              <DblLensMark className="w-7 h-7 lg:hidden shrink-0" />
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span>Anudip Foundation</span>
+                  <span>DBL Lens</span>
                   <span aria-hidden="true">/</span>
                   <span className="truncate">{activeItem?.label}</span>
                 </div>

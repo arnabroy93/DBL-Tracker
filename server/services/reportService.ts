@@ -36,7 +36,7 @@ export async function generateReportBuffer(params: {
   user: AuthUser;
 }): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'DBL TRACKER – Anudip Foundation';
+  workbook.creator = 'DBL Lens – Anudip Foundation';
   workbook.created = new Date();
   const sheet = workbook.addWorksheet('Report');
 
@@ -60,7 +60,7 @@ export async function generateReportBuffer(params: {
       { header: 'Pilot Observations', key: 'pilotObservations', width: 18 },
       { header: 'Control Observations', key: 'controlObservations', width: 18 },
       { header: 'DBL Observation', key: 'dblObservations', width: 18 },
-      { header: 'Non DBL Observation', key: 'nonDblObservations', width: 20 },
+      { header: 'Other Observation', key: 'otherObservations', width: 20 },
       { header: 'Unique Trainers Observed', key: 'uniqueTrainersObserved', width: 22 },
       { header: 'Unique Batches Observed', key: 'uniqueBatchesObserved', width: 22 },
       { header: 'Matched Observations', key: 'matchedObservations', width: 20 },
@@ -152,14 +152,14 @@ export async function generateReportBuffer(params: {
       { header: 'Working Day Consider', key: 'workingDayConsider', width: 22 },
       { header: 'Expected Observation', key: 'expectedObservation', width: 22 },
       { header: 'DBL Observation', key: 'dblObservation', width: 18 },
-      { header: 'Non DBL Observation', key: 'nonDblObservation', width: 20 },
+      { header: 'Other Observation', key: 'otherObservation', width: 20 },
       { header: 'Observation Done', key: 'observationDone', width: 18 },
       { header: 'Lagging Behind', key: 'laggingBehind', width: 16 },
       { header: 'Observation % Achieved', key: 'observationPctAchieved', width: 22 },
     ];
     let totalExpected = 0;
     let totalDblObs = 0;
-    let totalNonDblObs = 0;
+    let totalOtherObs = 0;
     let totalDone = 0;
     let totalPilotBatches = 0;
     let totalControlBatches = 0;
@@ -168,7 +168,7 @@ export async function generateReportBuffer(params: {
     for (const row of perf.detailedRows) {
       totalExpected += row.expectedObservation;
       totalDblObs += row.dblObservation;
-      totalNonDblObs += row.nonDblObservation;
+      totalOtherObs += row.otherObservation;
       totalDone += row.observationDone;
       totalPilotBatches += row.pilotBatchesCount;
       totalControlBatches += row.controlBatchesCount;
@@ -188,7 +188,7 @@ export async function generateReportBuffer(params: {
         workingDayConsider: row.workingDayConsider,
         expectedObservation: row.expectedObservation,
         dblObservation: row.dblObservation,
-        nonDblObservation: row.nonDblObservation,
+        otherObservation: row.otherObservation,
         observationDone: row.observationDone,
         laggingBehind: row.laggingBehind,
         observationPctAchieved: `${row.observationPctAchieved}%`,
@@ -210,7 +210,7 @@ export async function generateReportBuffer(params: {
       workingDayConsider: perf.detailedPeriod.workingDayConsider,
       expectedObservation: totalExpected,
       dblObservation: totalDblObs,
-      nonDblObservation: totalNonDblObs,
+      otherObservation: totalOtherObs,
       observationDone: totalDone,
       laggingBehind: totalLagging,
       observationPctAchieved: `${totalPct}%`,
@@ -253,14 +253,17 @@ export async function generateReportBuffer(params: {
     sheet.columns = [
       { header: 'Trainer Name', key: 'trainerName', width: 28 },
       { header: 'Emp Code', key: 'employeeCode', width: 16 },
+      { header: 'Pilot Batch Status', key: 'pilotBatchStatus', width: 20 },
       { header: 'Pilot Batch Scheduled', key: 'pilotBatchScheduled', width: 20 },
       { header: 'Pilot Batch Conducted', key: 'pilotBatchConducted', width: 20 },
       { header: 'Pilot Batch Observation', key: 'pilotBatchObservations', width: 22 },
       { header: 'Pilot Batch Observed By (AE Name)', key: 'pilotBatchObservedBy', width: 28 },
+      { header: 'Control Batch Status', key: 'controlBatchStatus', width: 20 },
       { header: 'Control Batch Scheduled', key: 'controlBatchScheduled', width: 22 },
       { header: 'Control Batch Conducted', key: 'controlBatchConducted', width: 22 },
       { header: 'Control Batch Observation', key: 'controlBatchObservations', width: 24 },
       { header: 'Control Batch Observed By (AE Name)', key: 'controlBatchObservedBy', width: 28 },
+      { header: 'Other Batch Status', key: 'otherBatchStatus', width: 20 },
       { header: 'Other Batch Scheduled', key: 'otherBatchScheduled', width: 20 },
       { header: 'Other Batch Conducted', key: 'otherBatchConducted', width: 20 },
       { header: 'Other Batch Observation', key: 'otherBatchObservations', width: 22 },
@@ -288,14 +291,17 @@ export async function generateReportBuffer(params: {
       sheet.addRow({
         trainerName: row.trainerName,
         employeeCode: row.employeeCode || '',
+        pilotBatchStatus: row.pilotBatchStatus.join(', '),
         pilotBatchScheduled: row.pilotBatchScheduled,
         pilotBatchConducted: row.pilotBatchConducted,
         pilotBatchObservations: row.pilotBatchObservations,
         pilotBatchObservedBy: row.pilotBatchObservedBy.join(', '),
+        controlBatchStatus: row.controlBatchStatus.join(', '),
         controlBatchScheduled: row.controlBatchScheduled,
         controlBatchConducted: row.controlBatchConducted,
         controlBatchObservations: row.controlBatchObservations,
         controlBatchObservedBy: row.controlBatchObservedBy.join(', '),
+        otherBatchStatus: row.otherBatchStatus.join(', '),
         otherBatchScheduled: row.otherBatchScheduled,
         otherBatchConducted: row.otherBatchConducted,
         otherBatchObservations: row.otherBatchObservations,
@@ -305,14 +311,17 @@ export async function generateReportBuffer(params: {
     const totalRow = sheet.addRow({
       trainerName: 'Total / Overall',
       employeeCode: '',
+      pilotBatchStatus: '',
       pilotBatchScheduled: totPilotSched,
       pilotBatchConducted: totPilotCond,
       pilotBatchObservations: totPilotObs,
       pilotBatchObservedBy: '',
+      controlBatchStatus: '',
       controlBatchScheduled: totCtrlSched,
       controlBatchConducted: totCtrlCond,
       controlBatchObservations: totCtrlObs,
       controlBatchObservedBy: '',
+      otherBatchStatus: '',
       otherBatchScheduled: totOtherSched,
       otherBatchConducted: totOtherCond,
       otherBatchObservations: totOtherObs,

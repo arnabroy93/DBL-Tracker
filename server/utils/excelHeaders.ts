@@ -1,6 +1,6 @@
 import { normalizeHeaderKey } from './normalize.ts';
 
-export type DatasetType = 'DBL_OBSERVATION' | 'SESSION_SCHEDULED' | 'AE_ALIGNMENT' | 'PILOT_BATCHES' | 'CONTROL_BATCHES';
+export type DatasetType = 'DBL_OBSERVATION' | 'SESSION_SCHEDULED' | 'AE_ALIGNMENT' | 'PILOT_BATCHES' | 'CONTROL_BATCHES' | 'AE_TRACKING';
 
 export const EXPECTED_HEADERS: Record<DatasetType, string[]> = {
   DBL_OBSERVATION: [
@@ -96,6 +96,41 @@ export const EXPECTED_HEADERS: Record<DatasetType, string[]> = {
     'Batch Code',
     'Observing AE',
   ],
+  AE_TRACKING: [
+    'Center Code',
+    'Funder Name',
+    'Programname',
+    'Assigned Trainers',
+    'Assigned AE',
+    'RM / SH / ZH',
+    'Batch Code',
+    'Course Code',
+    'Batch Start Date',
+    'Batch Initial Start Date',
+    'Batch Initial End Date',
+    'Batch End Date',
+    'Batch Actual End Date',
+    'Batch Status',
+    'Batch Validation Status',
+    'Student Code',
+    'Enrollment Status',
+    'Dropout(modified)',
+    'Email verification status',
+    'Final Exam Marks',
+    'Placement Type',
+    'Joining Date',
+    'Exam Schedule Date',
+    'ILT completion%',
+    'ILT_as_on_Joining_Date',
+    'FM Class Completion % (Running)',
+    'Running Attendance %',
+    'Beneficiary Class Attendance %',
+    'Exception taken Incomplete Attendance',
+    'Exception Taken Incomplete Module',
+    'Validation Status Student wise',
+    'Validation done by',
+    'Special Case',
+  ],
 };
 
 export const MANDATORY_HEADERS: Record<DatasetType, string[]> = {
@@ -124,6 +159,11 @@ export const MANDATORY_HEADERS: Record<DatasetType, string[]> = {
     'Centre Code',
     'Batch Code',
     'Observing AE',
+  ],
+  AE_TRACKING: [
+    'Center Code',
+    'Batch Code',
+    'Batch Status',
   ],
 };
 
@@ -195,10 +235,14 @@ export function validateHeaders(datasetType: DatasetType, originalHeaders: strin
 export function getCellByHeader(
   rowObj: Record<string, unknown>,
   headerLookup: Record<string, string>,
-  expectedHeaderName: string
+  expectedHeaderName: string,
+  aliases: string[] = []
 ): unknown {
-  const norm = normalizeHeaderKey(expectedHeaderName);
-  const actualKey = headerLookup[norm];
-  if (!actualKey) return undefined;
-  return rowObj[actualKey];
+  const candidates = [expectedHeaderName, ...aliases];
+  for (const candidate of candidates) {
+    const norm = normalizeHeaderKey(candidate);
+    const actualKey = headerLookup[norm];
+    if (actualKey) return rowObj[actualKey];
+  }
+  return undefined;
 }
