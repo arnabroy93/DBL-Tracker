@@ -1736,9 +1736,151 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
       a.trainerName.localeCompare(b.trainerName)
   );
 
+  // Per-AE trainer classification counts:
+  // - Pilot Trainers: total count of trainers in Pilot batches
+  // - Control Trainers: total count of trainers in Control batches, excluding trainers already in Pilot or Other batches
+  // - Other Trainers: total count of trainers in Other batches, excluding trainers already in Pilot or Control batches
+  const { aeMember: _ignoredAeMemberFilter, ...nonAeTrainerSessFilters } = filters;
+  const { whereSql: allAeSessWhere, params: allAeSessParams } = buildSessionWhere(nonAeTrainerSessFilters, aeCtx);
+
+  const [aeTrainerAlignRows, aeTrainerObsRows, aeTrainerSessRows] = await Promise.all([
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT DISTINCT normalized_email AS trainer_email, normalized_ae_email AS ae_email
+       FROM (
+         SELECT normalized_email, normalized_ae_email FROM trainers
+         WHERE is_active = 1 AND normalized_email IS NOT NULL AND normalized_ae_email IS NOT NULL
+         UNION ALL
+         SELECT normalized_email, normalized_ae_email FROM ae_members
+         WHERE is_active = 1 AND normalized_email IS NOT NULL AND normalized_ae_email IS NOT NULL
+       ) aligned_map`
+    ).then((res) => res[0]),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT DISTINCT
+         COALESCE(NULLIF(o.normalized_observer_email, ''), LOWER(TRIM(o.observer_email))) AS observer_email,
+         o.normalized_trainer_email AS trainer_email,
+         o.normalized_batch_code AS batch_code,
+         o.normalized_centre_code AS centre_code
+       FROM dbl_observations o
+       ${OBS_JOINS}
+       WHERE ${whereSql} AND o.normalized_trainer_email IS NOT NULL AND o.normalized_trainer_email <> ''`,
+      params
+    ).then((res) => res[0]),
+    pool.query<mysql.RowDataPacket[]>(
+      `SELECT DISTINCT
+         s.normalized_trainer_email AS trainer_email,
+         tr.normalized_ae_email AS aligned_ae_email,
+         s.normalized_batch_code AS batch_code,
+         s.normalized_centre_code AS centre_code
+       FROM scheduled_sessions s
+       LEFT JOIN trainers tr ON tr.id = s.trainer_id
+       WHERE ${allAeSessWhere} AND s.normalized_trainer_email IS NOT NULL AND s.normalized_trainer_email <> ''`,
+      allAeSessParams
+    ).then((res) => res[0]),
+  ]);
+
+  const trainerAlignedAesMap = new Map<string, Set<string>>();
+  for (const r of aeTrainerAlignRows) {
+    const trainerEmail = cleanString(r.trainer_email)?.toLowerCase();
+    const aeKey = aeCtx.resolveAeKey(r.ae_email ? String(r.ae_email) : null);
+    if (!trainerEmail || !aeKey) continue;
+    if (!trainerAlignedAesMap.has(trainerEmail)) {
+      trainerAlignedAesMap.set(trainerEmail, new Set());
+    }
+    trainerAlignedAesMap.get(trainerEmail)!.add(aeKey);
+  }
+
+  const aeTrainerCategories = new Map<
+    string,
+    Map<string, { pilot: boolean; control: boolean; other: boolean }>
+  >();
+
+  const markAeTrainerBatch = (
+    aeKey: string | null | undefined,
+    trainerEmail: string | null | undefined,
+    batchCode: string | null,
+    centreCode: string | null
+  ) => {
+    const cleanTrainer = cleanString(trainerEmail)?.toLowerCase();
+    if (!aeKey || !cleanTrainer) return;
+    if (!aeTrainerCategories.has(aeKey)) {
+      aeTrainerCategories.set(aeKey, new Map());
+    }
+    const perTrainer = aeTrainerCategories.get(aeKey)!;
+    if (!perTrainer.has(cleanTrainer)) {
+      perTrainer.set(cleanTrainer, { pilot: false, control: false, other: false });
+    }
+    const flags = perTrainer.get(cleanTrainer)!;
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+    if (tag?.isPilot) {
+      flags.pilot = true;
+    }
+    if (tag?.isControl) {
+      flags.control = true;
+    }
+    if (!tag?.isPilot && !tag?.isControl) {
+      flags.other = true;
+    }
+  };
+
+  for (const r of aeTrainerObsRows) {
+    const observerRaw = r.observer_email ? String(r.observer_email) : null;
+    const observerAeKey = aeCtx.resolveAeKey(observerRaw) || observerRaw;
+    const trainerEmail = r.trainer_email ? String(r.trainer_email) : null;
+    const batchCode = r.batch_code ? String(r.batch_code) : null;
+    const centreCode = r.centre_code ? String(r.centre_code) : null;
+    markAeTrainerBatch(observerAeKey, trainerEmail, batchCode, centreCode);
+  }
+
+  for (const r of aeTrainerSessRows) {
+    const trainerEmail = r.trainer_email ? String(r.trainer_email).toLowerCase() : null;
+    if (!trainerEmail) continue;
+    const batchCode = r.batch_code ? String(r.batch_code) : null;
+    const centreCode = r.centre_code ? String(r.centre_code) : null;
+    const tag = aeCtx.getBatchTag(batchCode, centreCode);
+
+    const targetAes = new Set<string>();
+    const rowAlignedAe = r.aligned_ae_email ? aeCtx.resolveAeKey(String(r.aligned_ae_email)) : null;
+    if (rowAlignedAe) {
+      targetAes.add(rowAlignedAe);
+    } else {
+      const fallbackAes = trainerAlignedAesMap.get(trainerEmail);
+      if (fallbackAes) {
+        for (const k of fallbackAes) targetAes.add(k);
+      }
+    }
+    if (tag?.isPilot && tag.pilotAeKey) {
+      targetAes.add(tag.pilotAeKey);
+    }
+    if (tag?.isControl && tag.controlAeKey) {
+      targetAes.add(tag.controlAeKey);
+    }
+
+    for (const aeKey of targetAes) {
+      markAeTrainerBatch(aeKey, trainerEmail, batchCode, centreCode);
+    }
+  }
+
   const detailedPeriod = calculateDetailedPeriodBreakdown(effectiveStart, effectiveEnd);
   const expectedPerAeDetailed = detailedPeriod.expectedObservations;
   const detailedRows = aeMembers.map((ae) => {
+    const trainerCatMap = aeTrainerCategories.get(ae.aeEmail);
+    let pilotTrainersCount = 0;
+    let controlTrainersCount = 0;
+    let otherTrainersCount = 0;
+    if (trainerCatMap) {
+      for (const flags of trainerCatMap.values()) {
+        if (flags.pilot) {
+          pilotTrainersCount += 1;
+        }
+        if (flags.control && !flags.pilot && !flags.other) {
+          controlTrainersCount += 1;
+        }
+        if (flags.other && !flags.pilot && !flags.control) {
+          otherTrainersCount += 1;
+        }
+      }
+    }
+
     const observationDone = ae.totalObservations;
     const pilotObservations = ae.pilotObservations ?? 0;
     const controlObservations = ae.controlObservations ?? 0;
@@ -1762,6 +1904,9 @@ export async function getAeMemberPerformanceReport(filters: AnalyticsFilters, us
       daysExemptionSatSun: detailedPeriod.weekendDays,
       totalDaysExemption: detailedPeriod.totalDaysExemption,
       workingDayConsider: detailedPeriod.workingDayConsider,
+      pilotTrainersCount,
+      controlTrainersCount,
+      otherTrainersCount,
       expectedObservation,
       dblObservation,
       otherObservation,

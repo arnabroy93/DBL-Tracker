@@ -150,6 +150,9 @@ export async function generateReportBuffer(params: {
       { header: 'Days Exemption for Sat/Sun', key: 'daysExemptionSatSun', width: 26 },
       { header: 'Total Days Exemption', key: 'totalDaysExemption', width: 22 },
       { header: 'Working Day Consider', key: 'workingDayConsider', width: 22 },
+      { header: 'No. of Pilot Trainers', key: 'pilotTrainersCount', width: 20 },
+      { header: 'No. of Control Trainers', key: 'controlTrainersCount', width: 22 },
+      { header: 'No. of Other Trainers', key: 'otherTrainersCount', width: 20 },
       { header: 'Expected Observation', key: 'expectedObservation', width: 22 },
       { header: 'DBL Observation', key: 'dblObservation', width: 18 },
       { header: 'Other Observation', key: 'otherObservation', width: 20 },
@@ -157,6 +160,9 @@ export async function generateReportBuffer(params: {
       { header: 'Lagging Behind', key: 'laggingBehind', width: 16 },
       { header: 'Observation % Achieved', key: 'observationPctAchieved', width: 22 },
     ];
+    let totalPilotTrainers = 0;
+    let totalControlTrainers = 0;
+    let totalOtherTrainers = 0;
     let totalExpected = 0;
     let totalDblObs = 0;
     let totalOtherObs = 0;
@@ -166,6 +172,9 @@ export async function generateReportBuffer(params: {
     let totalPilotObs = 0;
     let totalControlObs = 0;
     for (const row of perf.detailedRows) {
+      totalPilotTrainers += row.pilotTrainersCount ?? 0;
+      totalControlTrainers += row.controlTrainersCount ?? 0;
+      totalOtherTrainers += row.otherTrainersCount ?? 0;
       totalExpected += row.expectedObservation;
       totalDblObs += row.dblObservation;
       totalOtherObs += row.otherObservation;
@@ -186,6 +195,9 @@ export async function generateReportBuffer(params: {
         daysExemptionSatSun: row.daysExemptionSatSun,
         totalDaysExemption: row.totalDaysExemption,
         workingDayConsider: row.workingDayConsider,
+        pilotTrainersCount: row.pilotTrainersCount ?? 0,
+        controlTrainersCount: row.controlTrainersCount ?? 0,
+        otherTrainersCount: row.otherTrainersCount ?? 0,
         expectedObservation: row.expectedObservation,
         dblObservation: row.dblObservation,
         otherObservation: row.otherObservation,
@@ -208,6 +220,9 @@ export async function generateReportBuffer(params: {
       daysExemptionSatSun: perf.detailedPeriod.weekendDays,
       totalDaysExemption: perf.detailedPeriod.totalDaysExemption,
       workingDayConsider: perf.detailedPeriod.workingDayConsider,
+      pilotTrainersCount: totalPilotTrainers,
+      controlTrainersCount: totalControlTrainers,
+      otherTrainersCount: totalOtherTrainers,
       expectedObservation: totalExpected,
       dblObservation: totalDblObs,
       otherObservation: totalOtherObs,
