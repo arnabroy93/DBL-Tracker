@@ -6,6 +6,7 @@ import {
 } from '../types/index.ts';
 
 export const TASK_MAIL_RECIPIENT = 'piem@anudip.org';
+export const TASK_MAIL_CC = 'arnab.roy@anudip.org';
 
 const MONTH_SHORT_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -228,8 +229,14 @@ function getStatusInlineBadgeStyle(status: AeTaskStatus): string {
   if (status === 'Completed') {
     return 'background-color:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;';
   }
-  if (status === 'Rescheduled') {
+  if (status === 'Rescheduled By Trainer') {
     return 'background-color:#faf5ff;color:#6b21a8;border:1px solid #e9d5ff;';
+  }
+  if (status === 'Cancel by AE') {
+    return 'background-color:#fef2f2;color:#991b1b;border:1px solid #fecaca;';
+  }
+  if (status === 'Cancel by HR') {
+    return 'background-color:#fff1f2;color:#9f1239;border:1px solid #fecdd3;';
   }
   return 'background-color:#fffbeb;color:#92400e;border:1px solid #fde68a;';
 }
@@ -253,6 +260,7 @@ export type TaskMailMode = 'INITIAL' | 'REPLY';
 export interface PreparedTaskMail {
   mode: TaskMailMode;
   to: string;
+  cc: string;
   subject: string;
   introText: string;
   bannerTitle: string;
@@ -339,8 +347,16 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
           const batchBadge = t.batch_type
             ? `<span style="${badgeBase}${getBatchTypeInlineBadgeStyle(t.batch_type)}">${escapeHtml(t.batch_type)}</span>`
             : `<span style="color:#94a3b8;">&mdash;</span>`;
+          const rawSt = String(t.status || 'Pending');
           const taskStatus: AeTaskStatus =
-            t.status === 'Completed' || t.status === 'Rescheduled' ? t.status : 'Pending';
+            rawSt === 'Completed' ||
+            rawSt === 'Rescheduled By Trainer' ||
+            rawSt === 'Cancel by AE' ||
+            rawSt === 'Cancel by HR'
+              ? (rawSt as AeTaskStatus)
+              : rawSt === 'Rescheduled'
+                ? 'Rescheduled By Trainer'
+                : 'Pending';
           const statusBadge = `<span style="${badgeBase}white-space:nowrap;${getStatusInlineBadgeStyle(taskStatus)}">${escapeHtml(taskStatus)}</span>`;
           const descText = t.description
             ? escapeHtml(t.description).replace(/\n/g, '<br/>')
@@ -408,13 +424,13 @@ export function buildPreparedTaskMail(
   }
 
   const completedCount = dayTasks.filter((t) => t.status === 'Completed').length;
-  const pendingCount = dayTasks.length - completedCount;
+  const pendingCount = dayTasks.filter((t) => t.status === 'Pending').length;
 
   const mainCompletedCount = mainTasks.filter((t) => t.status === 'Completed').length;
-  const mainPendingCount = mainTasks.length - mainCompletedCount;
+  const mainPendingCount = mainTasks.filter((t) => t.status === 'Pending').length;
 
   const additionalCompletedCount = additionalTasks.filter((t) => t.status === 'Completed').length;
-  const additionalPendingCount = additionalTasks.length - additionalCompletedCount;
+  const additionalPendingCount = additionalTasks.filter((t) => t.status === 'Pending').length;
 
   const uniqueAeNames = Array.from(
     new Set(dayTasks.map((t) => (t.ae_name || '').trim()).filter(Boolean))
@@ -531,6 +547,7 @@ export function buildPreparedTaskMail(
   return {
     mode,
     to: TASK_MAIL_RECIPIENT,
+    cc: TASK_MAIL_CC,
     subject,
     introText,
     bannerTitle,

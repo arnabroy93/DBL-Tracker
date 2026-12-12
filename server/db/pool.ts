@@ -277,7 +277,11 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
             FROM INFORMATION_SCHEMA.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'ae_daily_tasks'
-              AND COLUMN_NAME = 'status') AS has_task_status_col,
+              AND COLUMN_NAME = 'status'
+              AND COLUMN_TYPE LIKE '%Rescheduled By Trainer%'
+              AND COLUMN_TYPE LIKE '%Cancel by AE%'
+              AND COLUMN_TYPE LIKE '%Cancel by HR%'
+              AND COLUMN_TYPE NOT LIKE '%''Rescheduled''%') AS has_task_status_col,
            (SELECT COUNT(*)
             FROM INFORMATION_SCHEMA.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
@@ -388,25 +392,45 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         }
       }
 
-      // Ensure existing ae_daily_tasks table has status column
+      // Ensure existing ae_daily_tasks table has updated status ENUM values
       const [taskStatusRows] = await conn.query<mysql.RowDataPacket[]>(
-        `SELECT COUNT(*) AS cnt
+        `SELECT COLUMN_TYPE
          FROM INFORMATION_SCHEMA.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE()
            AND TABLE_NAME = 'ae_daily_tasks'
-           AND COLUMN_NAME = 'status'`
+           AND COLUMN_NAME = 'status'
+         LIMIT 1`
       );
-      if (Number(taskStatusRows[0]?.cnt || 0) === 0) {
+      if (taskStatusRows.length === 0) {
         await conn.query(
           `ALTER TABLE ae_daily_tasks
-           ADD COLUMN status ENUM('Pending', 'Completed', 'Rescheduled') NOT NULL DEFAULT 'Pending' AFTER description,
+           ADD COLUMN status ENUM('Pending', 'Completed', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending' AFTER description,
            ADD KEY idx_ae_tasks_status (status)`
         );
       } else {
-        await conn.query(
-          `ALTER TABLE ae_daily_tasks
-           MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled') NOT NULL DEFAULT 'Pending'`
-        );
+        const currentStatusCol = String(taskStatusRows[0]?.COLUMN_TYPE || '');
+        const hasLegacyRescheduled = /'Rescheduled'/.test(currentStatusCol);
+        const hasAllNewStatuses =
+          currentStatusCol.includes('Rescheduled By Trainer') &&
+          currentStatusCol.includes('Cancel by AE') &&
+          currentStatusCol.includes('Cancel by HR');
+        if (hasLegacyRescheduled || !hasAllNewStatuses) {
+          if (hasLegacyRescheduled) {
+            await conn.query(
+              `ALTER TABLE ae_daily_tasks
+               MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
+            );
+            await conn.query(
+              `UPDATE ae_daily_tasks
+               SET status = 'Rescheduled By Trainer'
+               WHERE status = 'Rescheduled'`
+            );
+          }
+          await conn.query(
+            `ALTER TABLE ae_daily_tasks
+             MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
+          );
+        }
       }
 
       // Ensure existing ae_daily_tasks table has linked_observation_id column

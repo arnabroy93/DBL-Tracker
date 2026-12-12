@@ -11,6 +11,8 @@ import {
   AlertCircle,
   LogOut,
   CornerUpLeft,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   AeDailyTaskRow,
@@ -67,7 +69,9 @@ function getBatchTypeBadgeClass(batchType: TaskBatchType | null): string {
 
 function getStatusBadgeClass(status: AeTaskStatus): string {
   if (status === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-  if (status === 'Rescheduled') return 'bg-purple-50 text-purple-800 border-purple-200';
+  if (status === 'Rescheduled By Trainer') return 'bg-purple-50 text-purple-800 border-purple-200';
+  if (status === 'Cancel by AE') return 'bg-red-50 text-red-800 border-red-200';
+  if (status === 'Cancel by HR') return 'bg-rose-50 text-rose-800 border-rose-200';
   return 'bg-amber-50 text-amber-800 border-amber-200';
 }
 
@@ -100,6 +104,7 @@ export function TaskMailModal({
   });
 
   const [subject, setSubject] = useState(mailDraft.subject);
+  const [cc, setCc] = useState(mailDraft.cc);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [accessToken, setAccessToken] = useState<string | null>(() => getAccessToken());
   const [googleEmail, setGoogleEmail] = useState<string | null>(
@@ -111,6 +116,7 @@ export function TaskMailModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draftResult, setDraftResult] = useState<GmailDraftResult | null>(null);
   const [sentSuccessMsg, setSentSuccessMsg] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   useEffect(() => {
     setSubject(mailDraft.subject);
@@ -270,6 +276,8 @@ export function TaskMailModal({
     setSentSuccessMsg(null);
     setConfirmSendOpen(false);
     setErrorMsg(null);
+    setCopiedEmail(false);
+    setCc(mailDraft.cc);
     setThreadPermissionMissing(false);
     setUnsentDraftNotice(false);
 
@@ -375,6 +383,56 @@ export function TaskMailModal({
     setDraftResult(null);
   };
 
+  const handleCopyEmail = async () => {
+    setErrorMsg(null);
+    try {
+      const bodyMatch = mailDraft.htmlBody.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+      const htmlFragment = bodyMatch ? bodyMatch[1] : mailDraft.htmlBody;
+
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([htmlFragment], { type: 'text/html' }),
+            'text/plain': new Blob([mailDraft.plainText], { type: 'text/plain' }),
+          }),
+        ]);
+      } else {
+        const container = document.createElement('div');
+        container.innerHTML = htmlFragment;
+        container.style.position = 'fixed';
+        container.style.left = '-99999px';
+        container.style.top = '0';
+        container.style.backgroundColor = '#ffffff';
+        document.body.appendChild(container);
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(container);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          const ok = document.execCommand('copy');
+          sel?.removeAllRanges();
+          if (!ok) {
+            await navigator.clipboard.writeText(mailDraft.plainText);
+          }
+        } finally {
+          document.body.removeChild(container);
+        }
+      }
+
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 2500);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(mailDraft.plainText);
+        setCopiedEmail(true);
+        window.setTimeout(() => setCopiedEmail(false), 2500);
+      } catch {
+        setErrorMsg('Unable to copy email to clipboard in this browser.');
+      }
+    }
+  };
+
   const resolveThreadForOutgoing = async (
     token: string,
     email: string | null
@@ -435,6 +493,7 @@ export function TaskMailModal({
         token,
         {
           to: effectiveDraft.to,
+          cc: cc.trim() || effectiveDraft.cc,
           subject: finalSubject,
           plainText: effectiveDraft.plainText,
           htmlBody: effectiveDraft.htmlBody,
@@ -524,6 +583,7 @@ export function TaskMailModal({
         token,
         {
           to: effectiveDraft.to,
+          cc: cc.trim() || effectiveDraft.cc,
           subject: finalSubject,
           plainText: effectiveDraft.plainText,
           htmlBody: effectiveDraft.htmlBody,
@@ -575,6 +635,7 @@ export function TaskMailModal({
         }
       }
 
+      setDraftResult(null);
       setConfirmSendOpen(false);
       setSentSuccessMsg(
         effectiveMode === 'REPLY' && !sent.staleThreadRejected
@@ -887,7 +948,13 @@ export function TaskMailModal({
             <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setMailMode('INITIAL')}
+                onClick={() => {
+                  setMailMode('INITIAL');
+                  setDraftResult(null);
+                  setConfirmSendOpen(false);
+                  setSentSuccessMsg(null);
+                  setCopiedEmail(false);
+                }}
                 className={`px-3 py-1.5 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
                   mailMode === 'INITIAL'
                     ? 'bg-teal-700 text-white'
@@ -898,7 +965,13 @@ export function TaskMailModal({
               </button>
               <button
                 type="button"
-                onClick={() => setMailMode('REPLY')}
+                onClick={() => {
+                  setMailMode('REPLY');
+                  setDraftResult(null);
+                  setConfirmSendOpen(false);
+                  setSentSuccessMsg(null);
+                  setCopiedEmail(false);
+                }}
                 className={`px-3 py-1.5 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
                   mailMode === 'REPLY'
                     ? 'bg-emerald-700 text-white'
@@ -912,7 +985,7 @@ export function TaskMailModal({
 
           {/* Email Metadata Fields */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-3">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 To (Fixed)
               </label>
@@ -923,7 +996,22 @@ export function TaskMailModal({
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-800 font-medium"
               />
             </div>
-            <div className="sm:col-span-8">
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                CC (Default)
+              </label>
+              <input
+                type="text"
+                value={cc}
+                onChange={(e) => {
+                  setCc(e.target.value);
+                  setDraftResult(null);
+                }}
+                placeholder={mailDraft.cc}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-700"
+              />
+            </div>
+            <div className="sm:col-span-6">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Subject {mailMode === 'REPLY' && activeThread ? '(Matched to Original Thread)' : ''}
               </label>
@@ -1050,19 +1138,19 @@ export function TaskMailModal({
             )}
 
             {draftResult && (
-              <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2 text-xs text-blue-950">
-                  <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+              <div className="bg-amber-50/80 border border-amber-300 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2 text-xs text-amber-950">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-bold">
                       {mailMode === 'REPLY' && activeThread && !draftResult.staleThreadRejected
                         ? `Reply Draft created inside today's Initial Plan thread for ${googleEmail || 'your account'}!`
                         : `Gmail Draft created successfully for ${googleEmail || 'your account'}!`}
                     </div>
-                    <div className="text-[11px] text-blue-800 mt-0.5">
+                    <div className="text-[11px] text-amber-900 mt-0.5">
                       {mailMode === 'REPLY' && activeThread && !draftResult.staleThreadRejected
-                        ? 'Your formatted Completion Reply draft is attached directly inside the Initial Plan email thread in Gmail.'
-                        : 'Your exact styled Task Table (with Status) is saved in Gmail Drafts — no copy-paste needed.'}
+                        ? 'Click "Open Draft in Gmail" to review and send your Completion Reply inside the Initial Plan email thread.'
+                        : 'Click "Open Draft in Gmail" to open and send your styled Task Table draft directly from Gmail.'}
                     </div>
                   </div>
                 </div>
@@ -1071,8 +1159,12 @@ export function TaskMailModal({
                     href={draftResult.gmailDraftComposeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg"
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs font-bold rounded-lg animate-dbl-draft-cta transition-colors"
                   >
+                    <span className="relative flex h-2 w-2 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+                    </span>
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Draft in Gmail</span>
                   </a>
@@ -1080,7 +1172,7 @@ export function TaskMailModal({
                     href={draftResult.gmailDraftsFolderUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-blue-300 text-blue-800 text-xs font-semibold rounded-lg"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Drafts Folder</span>
@@ -1104,7 +1196,8 @@ export function TaskMailModal({
                       ? 'Confirm sending reply on existing thread:'
                       : 'Confirm sending email:'}
                   </span>{' '}
-                  Send this formatted update to <span className="font-semibold">{mailDraft.to}</span> from{' '}
+                  Send this formatted update to <span className="font-semibold">{mailDraft.to}</span>{' '}
+                  (CC: <span className="font-semibold">{cc.trim() || mailDraft.cc}</span>) from{' '}
                   <span className="font-semibold">{googleEmail || 'your Google account'}</span>
                   {attachments.length > 0
                     ? ` with ${attachments.length} attachment${attachments.length === 1 ? '' : 's'}`
@@ -1151,6 +1244,27 @@ export function TaskMailModal({
             </button>
             <button
               type="button"
+              onClick={handleCopyEmail}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border rounded-lg cursor-pointer transition-colors ${
+                copiedEmail
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+              }`}
+            >
+              {copiedEmail ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Copied Email</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Email</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
               disabled={workingAction !== null || isConnecting}
               onClick={handleCreateDraft}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white rounded-lg cursor-pointer"
@@ -1166,19 +1280,21 @@ export function TaskMailModal({
                   : 'Create Draft in Gmail'}
               </span>
             </button>
-            <button
-              type="button"
-              disabled={workingAction !== null || isConnecting || confirmSendOpen}
-              onClick={handlePrepareDirectSend}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>
-                {mailMode === 'REPLY' && activeThread
-                  ? 'Send Reply on Same Thread'
-                  : 'Send Email Now'}
-              </span>
-            </button>
+            {draftResult && (
+              <button
+                type="button"
+                disabled={workingAction !== null || isConnecting || confirmSendOpen}
+                onClick={handlePrepareDirectSend}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {mailMode === 'REPLY' && activeThread
+                    ? 'Send Reply on Same Thread'
+                    : 'Send Email Now'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>

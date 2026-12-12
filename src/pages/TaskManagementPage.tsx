@@ -38,12 +38,103 @@ const TASK_TYPE_OPTIONS: AeTaskType[] = [
 ];
 
 const BATCH_TYPE_OPTIONS: TaskBatchType[] = ['Pilot', 'Control', 'Other'];
-const TASK_STATUS_OPTIONS: AeTaskStatus[] = ['Pending', 'Completed', 'Rescheduled'];
+const NON_INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
+  'Pending',
+  'Completed',
+  'Rescheduled By Trainer',
+  'Cancel by AE',
+];
+const INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
+  'Pending',
+  'Completed',
+  'Cancel by AE',
+  'Cancel by HR',
+];
+const ALL_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
+  'Pending',
+  'Completed',
+  'Rescheduled By Trainer',
+  'Cancel by AE',
+  'Cancel by HR',
+];
+
+function getStatusOptionsForTaskType(taskType: AeTaskType): AeTaskStatus[] {
+  return taskType === 'Interview'
+    ? INTERVIEW_TASK_STATUS_OPTIONS
+    : NON_INTERVIEW_TASK_STATUS_OPTIONS;
+}
 
 function getTaskStatusBadgeClass(status: AeTaskStatus | string): string {
   if (status === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
-  if (status === 'Rescheduled') return 'bg-purple-50 text-purple-800 border-purple-200';
+  if (status === 'Rescheduled By Trainer') return 'bg-purple-50 text-purple-800 border-purple-200';
+  if (status === 'Cancel by AE') return 'bg-red-50 text-red-800 border-red-200';
+  if (status === 'Cancel by HR') return 'bg-rose-50 text-rose-800 border-rose-200';
   return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function sortSubmittedTaskRows(rows: AeDailyTaskRow[]): AeDailyTaskRow[] {
+  return [...rows].sort((a, b) => {
+    const dateCmp = b.task_date.localeCompare(a.task_date);
+    if (dateCmp !== 0) return dateCmp;
+    const tA = a.task_type === 'Other Activity' ? null : a.timing;
+    const tB = b.task_type === 'Other Activity' ? null : b.timing;
+    const rA = parseTimingRange(tA);
+    const rB = parseTimingRange(tB);
+    if (rA.startMinutes !== rB.startMinutes) {
+      return rA.startMinutes - rB.startMinutes;
+    }
+    if (rA.endMinutes !== rB.endMinutes) {
+      return rA.endMinutes - rB.endMinutes;
+    }
+    const groupA =
+      a.task_type === 'Backup Observation' && a.linked_observation_id
+        ? a.linked_observation_id
+        : a.id;
+    const groupB =
+      b.task_type === 'Backup Observation' && b.linked_observation_id
+        ? b.linked_observation_id
+        : b.id;
+    if (groupA !== groupB) {
+      return groupA - groupB;
+    }
+    const backupRankA = a.task_type === 'Backup Observation' ? 1 : 0;
+    const backupRankB = b.task_type === 'Backup Observation' ? 1 : 0;
+    if (backupRankA !== backupRankB) {
+      return backupRankA - backupRankB;
+    }
+    return a.id - b.id;
+  });
+}
+
+function computeSubmittedTaskNumbers(sortedRows: AeDailyTaskRow[]): Map<number, number> {
+  const idSet = new Set(sortedRows.map((r) => r.id));
+  const numberById = new Map<number, number>();
+  let seq = 0;
+
+  for (const r of sortedRows) {
+    const hasParentInList =
+      r.task_type === 'Backup Observation' &&
+      Boolean(r.linked_observation_id) &&
+      idSet.has(r.linked_observation_id!);
+    if (!hasParentInList) {
+      seq += 1;
+      numberById.set(r.id, seq);
+    }
+  }
+
+  for (const r of sortedRows) {
+    if (r.task_type === 'Backup Observation' && r.linked_observation_id) {
+      const parentNum = numberById.get(r.linked_observation_id);
+      if (parentNum !== undefined) {
+        numberById.set(r.id, parentNum);
+      } else if (!numberById.has(r.id)) {
+        seq += 1;
+        numberById.set(r.id, seq);
+      }
+    }
+  }
+
+  return numberById;
 }
 
 interface TaskSummary {
@@ -338,6 +429,58 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         t.ae_email.toLowerCase() === user.email.toLowerCase())
   );
 
+  const sortedTodayTasks = sortSubmittedTaskRows(todayTasks);
+  const todayTaskNumberById = computeSubmittedTaskNumbers(sortedTodayTasks);
+
+  const draftTaskNumberByLocalId = (() => {
+    const map = new Map<string, number>();
+    const draftObsLocalIds = new Set(
+      draftRows.filter((d) => d.taskType === 'Observation').map((d) => d.localId)
+    );
+    const ownSubmittedObsIds = new Set(ownTodayObservations.map((o) => o.id));
+    let seq = 0;
+
+    for (const d of draftRows) {
+      const linksToDraftObs =
+        d.taskType === 'Backup Observation' &&
+        d.linkedObservationRef.startsWith('draft:') &&
+        draftObsLocalIds.has(d.linkedObservationRef.slice('draft:'.length));
+      const linksToSubmittedObs =
+        d.taskType === 'Backup Observation' &&
+        d.linkedObservationRef.startsWith('db:') &&
+        ownSubmittedObsIds.has(Number(d.linkedObservationRef.slice('db:'.length)));
+      if (!linksToDraftObs && !linksToSubmittedObs) {
+        seq += 1;
+        map.set(d.localId, seq);
+      }
+    }
+
+    for (const d of draftRows) {
+      if (d.taskType !== 'Backup Observation') continue;
+      if (d.linkedObservationRef.startsWith('draft:')) {
+        const targetLocalId = d.linkedObservationRef.slice('draft:'.length);
+        const parentNum = map.get(targetLocalId);
+        if (parentNum !== undefined) {
+          map.set(d.localId, parentNum);
+          continue;
+        }
+      } else if (d.linkedObservationRef.startsWith('db:')) {
+        const dbId = Number(d.linkedObservationRef.slice('db:'.length));
+        const parentNum = todayTaskNumberById.get(dbId);
+        if (parentNum !== undefined) {
+          map.set(d.localId, parentNum);
+          continue;
+        }
+      }
+      if (!map.has(d.localId)) {
+        seq += 1;
+        map.set(d.localId, seq);
+      }
+    }
+
+    return map;
+  })();
+
   const userTodayTasksWithTiming = todayTasks.filter(
     (t) =>
       (isAeMember ||
@@ -396,9 +539,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           : null;
       if (!otherTimingCheck?.valid || !otherTimingCheck.normalized) continue;
       if (doTimingRangesOverlap(candidateTiming, otherTimingCheck.normalized)) {
+        const otherTaskNum = draftTaskNumberByLocalId.get(other.localId) ?? otherIdx + 1;
         conflicts.push({
           source: 'draft',
-          summary: `Task #${otherIdx + 1} in this form (${other.taskType}, ${otherTimingCheck.normalized})`,
+          summary: `Task #${otherTaskNum} in this form (${other.taskType}, ${otherTimingCheck.normalized})`,
         });
       }
     }
@@ -416,6 +560,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
             ? validateClockRange(d.timingFrom, d.timingTo)
             : null;
         const timing = tCheck?.valid ? tCheck.normalized : null;
+        const obsNum = draftTaskNumberByLocalId.get(d.localId) ?? dIdx + 1;
         const summaryParts = [
           d.centreCode.trim() || 'Center pending',
           d.batchCode.trim() || 'Batch pending',
@@ -428,13 +573,14 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           dbId: null as number | null,
           timing,
           timingError: tCheck && !tCheck.valid ? tCheck.error || 'Invalid timing' : null,
-          label: `Task #${dIdx + 1} (This Form) · ${summaryParts.join(' · ')}${
+          label: `Task #${obsNum} (This Form) · ${summaryParts.join(' · ')}${
             timing ? ` (${timing})` : ' (Timing pending)'
           }`,
         };
       });
 
     const dbChoices = ownTodayObservations.map((t) => {
+      const obsNum = todayTaskNumberById.get(t.id) ?? t.id;
       const summaryParts = [
         t.centre_code || '—',
         t.batch_code || '—',
@@ -447,7 +593,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         dbId: t.id,
         timing: t.timing || null,
         timingError: null as string | null,
-        label: `Submitted #${t.id} · ${summaryParts.join(' · ')}${
+        label: `Task #${obsNum} (Submitted) · ${summaryParts.join(' · ')}${
           t.timing ? ` (${t.timing})` : ''
         }`,
       };
@@ -548,7 +694,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     const preparedTasks: Array<Record<string, unknown>> = [];
     for (let idx = 0; idx < draftRows.length; idx++) {
       const row = draftRows[idx];
-      const prefix = draftRows.length > 1 ? `Task #${idx + 1}: ` : '';
+      const rowDisplayNum = draftTaskNumberByLocalId.get(row.localId) ?? idx + 1;
+      const prefix = draftRows.length > 1 ? `Task #${rowDisplayNum}: ` : '';
       const rowIsObservation =
         row.taskType === 'Observation' || row.taskType === 'Backup Observation';
       const rowIsBackup = row.taskType === 'Backup Observation';
@@ -643,8 +790,9 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
 
       const rowConflicts = getTimingConflictsForDraftRow(idx, timingStr);
       if (rowConflicts.length > 0) {
+        const rowDisplayNum = draftTaskNumberByLocalId.get(draftRows[idx].localId) ?? idx + 1;
         detectedConflicts.push({
-          rowNumber: idx + 1,
+          rowNumber: rowDisplayNum,
           taskType: draftRows[idx].taskType,
           timing: timingStr,
           conflictSummaries: rowConflicts.map((c) => c.summary),
@@ -682,13 +830,17 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
       setTodayTasks((prev) =>
         prev.map((row) => (row.id === task.id ? { ...row, status: nextStatus } : row))
       );
-      setSummary((prev) => ({
-        ...prev,
-        completedTasks:
-          nextStatus === 'Completed' ? prev.completedTasks + 1 : Math.max(0, prev.completedTasks - 1),
-        pendingTasks:
-          nextStatus === 'Pending' ? prev.pendingTasks + 1 : Math.max(0, prev.pendingTasks - 1),
-      }));
+      setSummary((prev) => {
+        const completedDelta =
+          (nextStatus === 'Completed' ? 1 : 0) - (task.status === 'Completed' ? 1 : 0);
+        const pendingDelta =
+          (nextStatus === 'Pending' ? 1 : 0) - (task.status === 'Pending' ? 1 : 0);
+        return {
+          ...prev,
+          completedTasks: Math.max(0, prev.completedTasks + completedDelta),
+          pendingTasks: Math.max(0, prev.pendingTasks + pendingDelta),
+        };
+      });
     } catch (err: unknown) {
       setListError(err instanceof Error ? err.message : 'Unable to update task status.');
     } finally {
@@ -846,6 +998,9 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                     : null;
                 const backupFieldsLocked = rowIsBackup && !selectedObsChoice;
 
+                const rowDisplayNum = draftTaskNumberByLocalId.get(row.localId) ?? idx + 1;
+                const rowStatusOptions = getStatusOptionsForTaskType(row.taskType);
+
                 return (
                   <div
                     key={row.localId}
@@ -853,8 +1008,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-2.5">
                       <div className="flex flex-wrap items-center gap-3">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-bold">
-                          Task #{idx + 1}
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-bold tabular-nums">
+                          Task #{rowDisplayNum}
                         </span>
 
                         <div className="flex items-center gap-2">
@@ -874,6 +1029,14 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                     return {
                                       ...item,
                                       taskType: nextType,
+                                      ...(nextType !== 'Interview' &&
+                                      item.taskStatus === 'Cancel by HR'
+                                        ? { taskStatus: 'Pending' as AeTaskStatus }
+                                        : {}),
+                                      ...(nextType === 'Interview' &&
+                                      item.taskStatus === 'Rescheduled By Trainer'
+                                        ? { taskStatus: 'Pending' as AeTaskStatus }
+                                        : {}),
                                       ...(nextType !== 'Backup Observation'
                                         ? { linkedObservationRef: '' }
                                         : { timingFrom: '', timingTo: '' }),
@@ -916,7 +1079,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             }
                             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
                           >
-                            {TASK_STATUS_OPTIONS.map((st) => (
+                            {rowStatusOptions.map((st) => (
                               <option key={st} value={st}>
                                 {st}
                               </option>
@@ -1582,7 +1745,16 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
             </label>
             <select
               value={filterTaskType}
-              onChange={(e) => setFilterTaskType(e.target.value)}
+              onChange={(e) => {
+                const nextType = e.target.value;
+                setFilterTaskType(nextType);
+                if (nextType && nextType !== 'Interview' && filterStatus === 'Cancel by HR') {
+                  setFilterStatus('');
+                }
+                if (nextType === 'Interview' && filterStatus === 'Rescheduled By Trainer') {
+                  setFilterStatus('');
+                }
+              }}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
             >
               <option value="">All Task Types</option>
@@ -1604,7 +1776,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
             >
               <option value="">All Statuses</option>
-              {TASK_STATUS_OPTIONS.map((st) => (
+              {(filterTaskType
+                ? getStatusOptionsForTaskType(filterTaskType as AeTaskType)
+                : ALL_TASK_STATUS_OPTIONS
+              ).map((st) => (
                 <option key={st} value={st}>
                   {st}
                 </option>
@@ -1746,9 +1921,9 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
 
             <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-700">
               <div className="space-y-2">
-                {pendingConflictSubmit.conflicts.map((c) => (
+                {pendingConflictSubmit.conflicts.map((c, cIdx) => (
                   <div
-                    key={c.rowNumber}
+                    key={`${c.rowNumber}-${cIdx}`}
                     className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-1"
                   >
                     <div className="font-bold text-slate-900">
@@ -1829,39 +2004,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {[...tasks]
-                  .sort((a, b) => {
-                    const dateCmp = b.task_date.localeCompare(a.task_date);
-                    if (dateCmp !== 0) return dateCmp;
-                    const tA = a.task_type === 'Other Activity' ? null : a.timing;
-                    const tB = b.task_type === 'Other Activity' ? null : b.timing;
-                    const rA = parseTimingRange(tA);
-                    const rB = parseTimingRange(tB);
-                    if (rA.startMinutes !== rB.startMinutes) {
-                      return rA.startMinutes - rB.startMinutes;
-                    }
-                    if (rA.endMinutes !== rB.endMinutes) {
-                      return rA.endMinutes - rB.endMinutes;
-                    }
-                    const groupA =
-                      a.task_type === 'Backup Observation' && a.linked_observation_id
-                        ? a.linked_observation_id
-                        : a.id;
-                    const groupB =
-                      b.task_type === 'Backup Observation' && b.linked_observation_id
-                        ? b.linked_observation_id
-                        : b.id;
-                    if (groupA !== groupB) {
-                      return groupA - groupB;
-                    }
-                    const backupRankA = a.task_type === 'Backup Observation' ? 1 : 0;
-                    const backupRankB = b.task_type === 'Backup Observation' ? 1 : 0;
-                    if (backupRankA !== backupRankB) {
-                      return backupRankA - backupRankB;
-                    }
-                    return a.id - b.id;
-                  })
-                  .map((t, rowIdx) => {
+                {(() => {
+                  const sortedSubmittedTasks = sortSubmittedTaskRows(tasks);
+                  const submittedTaskNumberById = computeSubmittedTaskNumbers(sortedSubmittedTasks);
+                  return sortedSubmittedTasks.map((t, rowIdx) => {
                     const canModify =
                       user.role === 'ADMIN' ||
                       user.role === 'AE_MANAGER' ||
@@ -1869,10 +2015,16 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                       t.ae_user_id === user.id ||
                       t.ae_email.toLowerCase() === user.email.toLowerCase();
                     const displayTiming = t.task_type === 'Other Activity' ? null : t.timing;
+                    const displayTaskNum = submittedTaskNumberById.get(t.id) ?? rowIdx + 1;
+                    const linkedObsTaskNum =
+                      t.task_type === 'Backup Observation' && t.linked_observation_id
+                        ? submittedTaskNumberById.get(t.linked_observation_id)
+                        : undefined;
+                    const rowStatusChoices = getStatusOptionsForTaskType(t.task_type);
                     return (
                       <tr key={t.id} className="hover:bg-slate-50 align-top">
-                        <td className="px-3 py-3 font-mono tabular-nums text-slate-400 whitespace-nowrap">
-                          {rowIdx + 1}
+                        <td className="px-3 py-3 font-mono tabular-nums text-slate-500 font-semibold whitespace-nowrap">
+                          {displayTaskNum}
                         </td>
                         <td className="px-3.5 py-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {t.task_date}
@@ -1894,7 +2046,11 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                           {t.task_type === 'Backup Observation' && t.linked_observation_label ? (
                             <span className="inline-flex items-center gap-1 text-indigo-800 font-semibold">
                               <Link2 className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
-                              <span>{t.linked_observation_label}</span>
+                              <span>
+                                {linkedObsTaskNum !== undefined
+                                  ? `Task #${linkedObsTaskNum} · ${t.linked_observation_label}`
+                                  : t.linked_observation_label}
+                              </span>
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -1941,9 +2097,11 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                               t.status
                             )}`}
                           >
-                            <option value="Pending">Pending</option>
-                            <option value="Completed">Completed</option>
-                            <option value="Rescheduled">Rescheduled</option>
+                            {rowStatusChoices.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
                           </select>
                         ) : (
                           <span
@@ -1975,7 +2133,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                       </td>
                     </tr>
                   );
-                })}
+                });
+                })()}
               </tbody>
             </table>
           </div>

@@ -172,6 +172,7 @@ function sanitizeFilename(name: string): string {
 export interface MimeBuildInput {
   from?: string | null;
   to: string;
+  cc?: string | null;
   subject: string;
   plainText: string;
   htmlBody: string;
@@ -204,8 +205,11 @@ async function buildMimeRawBase64Url(input: MimeBuildInput): Promise<string> {
   if (input.from && input.from.includes('@')) {
     baseHeaders.push(`From: ${input.from}`);
   }
+  baseHeaders.push(`To: ${input.to}`);
+  if (input.cc && input.cc.trim().includes('@')) {
+    baseHeaders.push(`Cc: ${input.cc.trim()}`);
+  }
   baseHeaders.push(
-    `To: ${input.to}`,
     `Subject: ${encodeRfc2047Subject(input.subject)}`,
     'MIME-Version: 1.0'
   );

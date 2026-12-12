@@ -23,8 +23,23 @@ export type TaskType = (typeof TASK_TYPES)[number];
 export const TASK_BATCH_TYPES = ['Pilot', 'Control', 'Other'] as const;
 export type TaskBatchType = (typeof TASK_BATCH_TYPES)[number];
 
-export const TASK_STATUSES = ['Pending', 'Completed', 'Rescheduled'] as const;
+export const TASK_STATUSES = [
+  'Pending',
+  'Completed',
+  'Rescheduled By Trainer',
+  'Cancel by AE',
+  'Cancel by HR',
+] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+function normalizeTaskStatus(raw: unknown): TaskStatus {
+  const s = cleanString(raw);
+  if (s === 'Rescheduled') return 'Rescheduled By Trainer';
+  if (s && (TASK_STATUSES as readonly string[]).includes(s)) {
+    return s as TaskStatus;
+  }
+  return 'Pending';
+}
 
 function isObservationTaskType(taskType: string): boolean {
   return taskType === 'Observation' || taskType === 'Backup Observation';
@@ -186,10 +201,7 @@ async function fetchTaskRows(
   const tasks = rows.map((r) => {
     const normEmail = r.normalized_ae_email ? String(r.normalized_ae_email) : '';
     const resolvedName = (normEmail ? aeCtx.getAeDisplayName(normEmail) : '') || String(r.ae_name || '');
-    const rawStatus = r.status ? String(r.status) : 'Pending';
-    const status: TaskStatus = (TASK_STATUSES as readonly string[]).includes(rawStatus)
-      ? (rawStatus as TaskStatus)
-      : 'Pending';
+    const status = normalizeTaskStatus(r.status);
     const taskType = String(r.task_type) as TaskType;
     const linkedObsId =
       taskType === 'Backup Observation' && r.linked_observation_id !== null && r.linked_observation_id !== undefined
@@ -442,7 +454,7 @@ router.get('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
       else if (t.task_type === 'Interview') interviewTasks++;
       else if (t.task_type === 'Other Activity') otherActivityTasks++;
       if (t.status === 'Completed') completedTasks++;
-      else pendingTasks++;
+      else if (t.status === 'Pending') pendingTasks++;
     }
 
     let aeMembers: Array<{ email: string; name: string }> = [];
@@ -523,7 +535,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'Batch Type', key: 'batch_type', width: 14 },
       { header: 'Timing', key: 'timing', width: 22 },
       { header: 'Description', key: 'description', width: 42 },
-      { header: 'Status', key: 'status', width: 14 },
+      { header: 'Status', key: 'status', width: 24 },
       { header: 'Submitted At', key: 'created_at', width: 20 },
     ];
     for (const t of tasks) {
@@ -648,10 +660,22 @@ function validateBaseTaskFields(
   }
 
   const rawStatus = cleanString(rawItem.status);
-  const taskStatus: TaskStatus =
-    rawStatus && (TASK_STATUSES as readonly string[]).includes(rawStatus)
-      ? (rawStatus as TaskStatus)
-      : 'Pending';
+  if (rawStatus === 'Cancel by HR' && taskType !== 'Interview') {
+    return {
+      ok: false,
+      error: 'Status "Cancel by HR" is only allowed when Task Type is Interview.',
+    };
+  }
+  if (
+    (rawStatus === 'Rescheduled By Trainer' || rawStatus === 'Rescheduled') &&
+    taskType === 'Interview'
+  ) {
+    return {
+      ok: false,
+      error: 'Status "Rescheduled By Trainer" is not allowed for Interview tasks.',
+    };
+  }
+  const taskStatus: TaskStatus = rawStatus ? normalizeTaskStatus(rawStatus) : 'Pending';
 
   return {
     ok: true,
@@ -1029,7 +1053,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         batch_type: r.batch_type ? (String(r.batch_type) as TaskBatchType) : null,
         timing: r.task_type === 'Other Activity' ? null : r.timing ? String(r.timing) : null,
         description: r.description ? String(r.description) : null,
-        status: ((TASK_STATUSES as readonly string[]).includes(String(r.status)) ? r.status : 'Pending') as TaskStatus,
+        status: normalizeTaskStatus(r.status),
         created_at: String(r.created_at),
         created_at_ms:
           r.created_at_ms !== null && r.created_at_ms !== undefined ? Number(r.created_at_ms) : null,
@@ -1078,19 +1102,36 @@ router.patch('/tasks/:id/status', requireAuth, async (req: AuthRequest, res: Res
 
     const nextStatus = cleanString(req.body?.status);
     if (!nextStatus || !(TASK_STATUSES as readonly string[]).includes(nextStatus)) {
-      res.status(400).json({ error: 'Status must be Pending, Completed or Rescheduled.' });
+      res.status(400).json({
+        error:
+          'Status must be Pending, Completed, Rescheduled By Trainer, Cancel by AE, or Cancel by HR.',
+      });
       return;
     }
 
     await ensureSchemaInitialized();
     const pool = getPool();
     const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      'SELECT id, ae_user_id, ae_email, normalized_ae_email, status FROM ae_daily_tasks WHERE id = ? AND is_active = 1 LIMIT 1',
+      'SELECT id, ae_user_id, ae_email, normalized_ae_email, task_type, status FROM ae_daily_tasks WHERE id = ? AND is_active = 1 LIMIT 1',
       [id]
     );
     const row = rows[0];
     if (!row) {
       res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+
+    if (nextStatus === 'Cancel by HR' && String(row.task_type) !== 'Interview') {
+      res.status(400).json({
+        error: 'Status "Cancel by HR" is only allowed when Task Type is Interview.',
+      });
+      return;
+    }
+
+    if (nextStatus === 'Rescheduled By Trainer' && String(row.task_type) === 'Interview') {
+      res.status(400).json({
+        error: 'Status "Rescheduled By Trainer" is not allowed for Interview tasks.',
+      });
       return;
     }
 

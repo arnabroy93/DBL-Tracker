@@ -164,7 +164,12 @@ export type AeTaskType =
 
 export type TaskBatchType = 'Pilot' | 'Control' | 'Other';
 
-export type AeTaskStatus = 'Pending' | 'Completed' | 'Rescheduled';
+export type AeTaskStatus =
+  | 'Pending'
+  | 'Completed'
+  | 'Rescheduled By Trainer'
+  | 'Cancel by AE'
+  | 'Cancel by HR';
 
 export interface AeDailyTaskRow {
   id: number;

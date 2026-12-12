@@ -542,7 +542,7 @@ CREATE TABLE IF NOT EXISTS ae_daily_tasks (
   batch_type ENUM('Pilot', 'Control', 'Other') NULL,
   timing VARCHAR(120) NULL,
   description TEXT NULL,
-  status ENUM('Pending', 'Completed', 'Rescheduled') NOT NULL DEFAULT 'Pending',
+  status ENUM('Pending', 'Completed', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending',
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
