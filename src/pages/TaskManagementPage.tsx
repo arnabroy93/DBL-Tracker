@@ -1416,8 +1416,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   <input
                                     type="time"
                                     value={row.timingFrom}
-                                    min="09:30"
-                                    max="18:30"
+                                    min="06:00"
+                                    max="21:00"
                                     onChange={(e) =>
                                       updateDraftRow(row.localId, (prev) => ({
                                         ...prev,
@@ -1444,8 +1444,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   <input
                                     type="time"
                                     value={row.timingTo}
-                                    min={row.timingFrom || '09:30'}
-                                    max="18:30"
+                                    min={row.timingFrom || '06:00'}
+                                    max="21:00"
                                     onChange={(e) =>
                                       updateDraftRow(row.localId, (prev) => ({
                                         ...prev,
@@ -1534,8 +1534,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                               <input
                                 type="time"
                                 value={row.timingFrom}
-                                min="09:30"
-                                max="18:30"
+                                min="06:00"
+                                max="21:00"
                                 onChange={(e) =>
                                   updateDraftRow(row.localId, (prev) => ({
                                     ...prev,
@@ -1562,8 +1562,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                               <input
                                 type="time"
                                 value={row.timingTo}
-                                min={row.timingFrom || '09:30'}
-                                max="18:30"
+                                min={row.timingFrom || '06:00'}
+                                max="21:00"
                                 onChange={(e) =>
                                   updateDraftRow(row.localId, (prev) => ({
                                     ...prev,

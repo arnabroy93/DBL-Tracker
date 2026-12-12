@@ -1,6 +1,6 @@
-export const WORKING_HOURS_START_MINUTES = 9 * 60 + 30; // 9:30A.M
-export const WORKING_HOURS_END_MINUTES = 18 * 60 + 30; // 6:30P.M
-export const WORKING_HOURS_LABEL = '9:30A.M - 6:30P.M';
+export const WORKING_HOURS_START_MINUTES = 6 * 60; // 6:00A.M
+export const WORKING_HOURS_END_MINUTES = 21 * 60; // 9:00P.M
+export const WORKING_HOURS_LABEL = '6:00A.M - 9:00P.M';
 
 export interface TimingValidationResult {
   valid: boolean;
@@ -104,7 +104,7 @@ export function validateAndNormalizeTiming(raw: string): TimingValidationResult 
     return {
       valid: false,
       normalized: formatted,
-      error: `Timing must be within working hours (${WORKING_HOURS_LABEL}). Times before 9:30A.M or after 6:30P.M are not allowed.`,
+      error: `Timing must be within working hours (${WORKING_HOURS_LABEL}). Times before 6:00A.M or after 9:00P.M are not allowed.`,
     };
   }
 
