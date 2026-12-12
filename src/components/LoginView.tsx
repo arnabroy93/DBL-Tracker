@@ -10,20 +10,64 @@ interface LoginViewProps {
   onAuthenticated: (user: AuthUser) => void;
 }
 
-interface NetworkNode {
+interface LatticeVertex {
+  baseX: number;
+  baseY: number;
+  x: number;
+  y: number;
+  phase: number;
+  speed: number;
+  ampX: number;
+  ampY: number;
+  isAmber: boolean;
+}
+
+interface FloatingPolygon {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  r: number;
-  isAccent: boolean;
+  radius: number;
+  sides: 3 | 4 | 6 | 8;
+  angle: number;
+  spin: number;
+  isAmber: boolean;
+  depth: number;
+  innerRing: boolean;
+}
+
+function drawRegularPolygon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number,
+  rotation: number
+) {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const theta = rotation + (i * Math.PI * 2) / sides;
+    const px = cx + Math.cos(theta) * radius;
+    const py = cy + Math.sin(theta) * radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
 }
 
 function LiveAnimatedBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
+  const pointerRef = useRef<{
+    x: number;
+    y: number;
+    smoothX: number;
+    smoothY: number;
+    active: boolean;
+  }>({
     x: 0,
     y: 0,
+    smoothX: 0,
+    smoothY: 0,
     active: false,
   });
 
@@ -41,18 +85,55 @@ function LiveAnimatedBackdrop() {
     let height = 0;
     let dpr = 1;
     let rafId = 0;
-    let nodes: NetworkNode[] = [];
+    let cols = 0;
+    let rows = 0;
+    let grid: LatticeVertex[] = [];
+    let polygons: FloatingPolygon[] = [];
+    const startTime = performance.now();
 
-    const initNodes = () => {
-      const area = width * height;
-      const targetCount = Math.min(68, Math.max(28, Math.round(area / 24000)));
-      nodes = Array.from({ length: targetCount }, (_, idx) => ({
-        x: Math.random() * width,
+    const initScene = () => {
+      // Structured staggered triangular geometric lattice
+      const spacingX = width < 640 ? 96 : 124;
+      const spacingY = Math.round(spacingX * 0.866);
+      cols = Math.ceil(width / spacingX) + 3;
+      rows = Math.ceil(height / spacingY) + 3;
+      grid = [];
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const offsetX = r % 2 === 1 ? spacingX * 0.5 : 0;
+          const baseX = (c - 1) * spacingX + offsetX;
+          const baseY = (r - 1) * spacingY;
+          const idx = r * cols + c;
+          grid.push({
+            baseX,
+            baseY,
+            x: baseX,
+            y: baseY,
+            phase: (c * 0.65 + r * 0.92) % (Math.PI * 2),
+            speed: 0.45 + ((idx % 5) * 0.08),
+            ampX: 12 + (idx % 4) * 3.5,
+            ampY: 10 + ((idx + 2) % 4) * 3.5,
+            isAmber: (c * 7 + r * 11) % 13 === 0,
+          });
+        }
+      }
+
+      // Elegant floating wireframe polygons across depth layers
+      const polyCount = width < 640 ? 8 : 14;
+      const sideChoices: Array<3 | 4 | 6 | 8> = [6, 4, 3, 6, 8, 4];
+      polygons = Array.from({ length: polyCount }, (_, i) => ({
+        x: ((i + 0.35) / polyCount) * width + (Math.random() - 0.5) * 120,
         y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.42,
-        vy: (Math.random() - 0.5) * 0.42,
-        r: idx % 7 === 0 ? 2.6 : 1.7,
-        isAccent: idx % 7 === 0,
+        vx: (Math.random() - 0.5) * 0.22,
+        vy: -0.1 - Math.random() * 0.16,
+        radius: 22 + (i % 5) * 16,
+        sides: sideChoices[i % sideChoices.length],
+        angle: Math.random() * Math.PI * 2,
+        spin: (i % 2 === 0 ? 1 : -1) * (0.0014 + (i % 4) * 0.0005),
+        isAmber: i % 4 === 1,
+        depth: 0.45 + (i % 4) * 0.22,
+        innerRing: i % 3 === 0,
       }));
     };
 
@@ -65,78 +146,186 @@ function LiveAnimatedBackdrop() {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      initNodes();
+      pointerRef.current.smoothX = width * 0.5;
+      pointerRef.current.smoothY = height * 0.5;
+      initScene();
     };
 
-    const drawFrame = () => {
+    const drawTriangleFacet = (a: LatticeVertex, b: LatticeVertex, c: LatticeVertex, tSec: number, px: number, py: number, pointerActive: boolean) => {
+      const cx = (a.x + b.x + c.x) / 3;
+      const cy = (a.y + b.y + c.y) / 3;
+
+      // Diagonal architectural light wave across the lattice
+      const wave = Math.sin(cx * 0.0045 + cy * 0.0038 - tSec * 0.65);
+      let highlight = Math.max(0, wave) * 0.036;
+      let pointerBoost = 0;
+
+      if (pointerActive) {
+        const dist = Math.hypot(cx - px, cy - py);
+        if (dist < 260) {
+          pointerBoost = (1 - dist / 260) * 0.085;
+        }
+      }
+
+      const fillAlpha = highlight + pointerBoost;
+      const isWarmFacet = (a.isAmber || b.isAmber) && (wave > 0.35 || pointerBoost > 0.02);
+
+      if (fillAlpha > 0.008) {
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineTo(c.x, c.y);
+        ctx.closePath();
+        ctx.fillStyle = isWarmFacet
+          ? `rgba(251, 191, 36, ${fillAlpha * 0.55})`
+          : `rgba(45, 212, 191, ${fillAlpha})`;
+        ctx.fill();
+      }
+
+      const edgeAlpha = 0.045 + Math.max(0, wave) * 0.045 + pointerBoost * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(c.x, c.y);
+      ctx.closePath();
+      ctx.strokeStyle = isWarmFacet
+        ? `rgba(251, 191, 36, ${Math.min(0.32, edgeAlpha * 0.9)})`
+        : `rgba(94, 234, 212, ${Math.min(0.28, edgeAlpha)})`;
+      ctx.lineWidth = pointerBoost > 0.02 ? 1.05 : 0.75;
+      ctx.stroke();
+    };
+
+    const drawFrame = (now: number) => {
+      const tSec = prefersReducedMotion ? 0 : (now - startTime) * 0.001;
       ctx.clearRect(0, 0, width, height);
 
-      // Subtle architectural grid lines
-      ctx.strokeStyle = 'rgba(94, 234, 212, 0.04)';
-      ctx.lineWidth = 1;
-      const gridStep = 72;
-      for (let gx = 0; gx < width; gx += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, height);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < height; gy += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(width, gy);
-        ctx.stroke();
-      }
+      // Smooth pointer tracking
+      const ptr = pointerRef.current;
+      const targetPx = ptr.active ? ptr.x : width * 0.5;
+      const targetPy = ptr.active ? ptr.y : height * 0.5;
+      ptr.smoothX += (targetPx - ptr.smoothX) * 0.06;
+      ptr.smoothY += (targetPy - ptr.smoothY) * 0.06;
 
-      const maxDist = 155;
-      for (let i = 0; i < nodes.length; i++) {
-        const a = nodes[i];
+      const normOffsetX = (ptr.smoothX / Math.max(1, width) - 0.5) * 18;
+      const normOffsetY = (ptr.smoothY / Math.max(1, height) - 0.5) * 18;
+
+      // Update lattice vertex positions with harmonic geometric drift
+      for (let i = 0; i < grid.length; i++) {
+        const v = grid[i];
         if (!prefersReducedMotion) {
-          a.x += a.vx;
-          a.y += a.vy;
-          if (a.x < -20) a.x = width + 20;
-          if (a.x > width + 20) a.x = -20;
-          if (a.y < -20) a.y = height + 20;
-          if (a.y > height + 20) a.y = -20;
+          const t = tSec * v.speed + v.phase;
+          let vx = v.baseX + Math.sin(t) * v.ampX - normOffsetX * 0.5;
+          let vy = v.baseY + Math.cos(t * 0.85) * v.ampY - normOffsetY * 0.5;
 
-          if (pointerRef.current.active) {
-            const dx = pointerRef.current.x - a.x;
-            const dy = pointerRef.current.y - a.y;
-            const distSq = dx * dx + dy * dy;
-            if (distSq > 900 && distSq < 38000) {
-              a.x += dx * 0.0022;
-              a.y += dy * 0.0022;
+          if (ptr.active) {
+            const dx = vx - ptr.smoothX;
+            const dy = vy - ptr.smoothY;
+            const d = Math.hypot(dx, dy);
+            if (d > 1 && d < 210) {
+              const push = (1 - d / 210) * 14;
+              vx += (dx / d) * push;
+              vy += (dy / d) * push;
             }
           }
+          v.x = vx;
+          v.y = vy;
+        } else {
+          v.x = v.baseX;
+          v.y = v.baseY;
         }
+      }
 
-        for (let j = i + 1; j < nodes.length; j++) {
-          const b = nodes[j];
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < maxDist) {
-            const alpha = (1 - dist / maxDist) * 0.24;
-            ctx.strokeStyle =
-              a.isAccent || b.isAccent
-                ? `rgba(251, 191, 36, ${alpha * 0.72})`
-                : `rgba(94, 234, 212, ${alpha})`;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(a.x, a.y);
-            ctx.lineTo(b.x, b.y);
-            ctx.stroke();
+      // Draw faceted triangular geometric mesh
+      for (let r = 0; r < rows - 1; r++) {
+        for (let c = 0; c < cols - 1; c++) {
+          const i00 = r * cols + c;
+          const i10 = r * cols + (c + 1);
+          const i01 = (r + 1) * cols + c;
+          const i11 = (r + 1) * cols + (c + 1);
+          const v00 = grid[i00];
+          const v10 = grid[i10];
+          const v01 = grid[i01];
+          const v11 = grid[i11];
+
+          if (r % 2 === 0) {
+            drawTriangleFacet(v00, v10, v01, tSec, ptr.smoothX, ptr.smoothY, ptr.active);
+            drawTriangleFacet(v10, v11, v01, tSec, ptr.smoothX, ptr.smoothY, ptr.active);
+          } else {
+            drawTriangleFacet(v00, v10, v11, tSec, ptr.smoothX, ptr.smoothY, ptr.active);
+            drawTriangleFacet(v00, v11, v01, tSec, ptr.smoothX, ptr.smoothY, ptr.active);
           }
         }
       }
 
-      for (const node of nodes) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
-        ctx.fillStyle = node.isAccent
-          ? 'rgba(251, 191, 36, 0.72)'
-          : 'rgba(153, 246, 228, 0.65)';
+      // Draw crisp diamond/circle geometric vertices on lattice intersections
+      for (let i = 0; i < grid.length; i++) {
+        const v = grid[i];
+        const pulse = 0.3 + 0.25 * Math.sin(tSec * 1.4 + v.phase);
+        if (v.isAmber) {
+          ctx.save();
+          ctx.translate(v.x, v.y);
+          ctx.rotate(Math.PI / 4 + tSec * 0.25);
+          ctx.fillStyle = `rgba(251, 191, 36, ${pulse + 0.15})`;
+          ctx.fillRect(-2.1, -2.1, 4.2, 4.2);
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(v.x, v.y, 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(153, 246, 228, ${pulse})`;
+          ctx.fill();
+        }
+      }
+
+      // Draw floating wireframe geometric prisms & aperture rings
+      for (let i = 0; i < polygons.length; i++) {
+        const p = polygons[i];
+        if (!prefersReducedMotion) {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.angle += p.spin;
+          if (p.y < -p.radius * 2) {
+            p.y = height + p.radius * 2;
+            p.x = Math.random() * width;
+          }
+          if (p.x < -p.radius * 2) p.x = width + p.radius * 2;
+          if (p.x > width + p.radius * 2) p.x = -p.radius * 2;
+        }
+
+        const drawX = p.x - normOffsetX * p.depth;
+        const drawY = p.y - normOffsetY * p.depth;
+        const strokeCol = p.isAmber
+          ? 'rgba(251, 191, 36, 0.22)'
+          : 'rgba(94, 234, 212, 0.18)';
+        const fillCol = p.isAmber
+          ? 'rgba(251, 191, 36, 0.028)'
+          : 'rgba(20, 184, 166, 0.032)';
+
+        ctx.save();
+        drawRegularPolygon(ctx, drawX, drawY, p.radius, p.sides, p.angle);
+        ctx.fillStyle = fillCol;
         ctx.fill();
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Subtle inscribed secondary geometry for architectural depth
+        if (p.innerRing) {
+          ctx.beginPath();
+          ctx.arc(drawX, drawY, p.radius * 0.56, p.angle, p.angle + Math.PI * 1.45);
+          ctx.strokeStyle = p.isAmber
+            ? 'rgba(251, 191, 36, 0.18)'
+            : 'rgba(153, 246, 228, 0.16)';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        } else {
+          drawRegularPolygon(ctx, drawX, drawY, p.radius * 0.55, p.sides, -p.angle * 1.3);
+          ctx.strokeStyle = p.isAmber
+            ? 'rgba(251, 191, 36, 0.12)'
+            : 'rgba(94, 234, 212, 0.11)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       if (!prefersReducedMotion) {
@@ -145,14 +334,16 @@ function LiveAnimatedBackdrop() {
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      pointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+      pointerRef.current.x = e.clientX;
+      pointerRef.current.y = e.clientY;
+      pointerRef.current.active = true;
     };
     const handleMouseLeave = () => {
       pointerRef.current.active = false;
     };
 
     resize();
-    drawFrame();
+    drawFrame(performance.now());
 
     window.addEventListener('resize', resize);
     window.addEventListener('mousemove', handleMouseMove);
@@ -167,8 +358,8 @@ function LiveAnimatedBackdrop() {
   }, []);
 
   return (
-    <div className="fixed inset-0 overflow-hidden pointer-events-none bg-[#05161A]" aria-hidden="true">
-      {/* Base deep teal atmospheric gradient */}
+    <div className="fixed inset-0 overflow-hidden pointer-events-none bg-[#041418]" aria-hidden="true">
+      {/* Base deep teal architectural gradient */}
       <div
         className="absolute inset-0"
         style={{
@@ -177,30 +368,73 @@ function LiveAnimatedBackdrop() {
         }}
       />
 
-      {/* Compositor-only drifting radial light fields */}
+      {/* Compositor-only drifting atmospheric light fields */}
       <div
         className="absolute -top-32 -left-24 w-[42rem] h-[42rem] rounded-full animate-dbl-drift-a"
         style={{
           background:
-            'radial-gradient(circle, rgba(20, 184, 166, 0.24) 0%, rgba(15, 118, 110, 0.08) 48%, transparent 72%)',
+            'radial-gradient(circle, rgba(20, 184, 166, 0.22) 0%, rgba(15, 118, 110, 0.08) 48%, transparent 72%)',
         }}
       />
       <div
         className="absolute -bottom-40 right-[-8rem] w-[46rem] h-[46rem] rounded-full animate-dbl-drift-b"
         style={{
           background:
-            'radial-gradient(circle, rgba(13, 148, 136, 0.22) 0%, rgba(17, 94, 89, 0.08) 52%, transparent 74%)',
+            'radial-gradient(circle, rgba(13, 148, 136, 0.2) 0%, rgba(17, 94, 89, 0.08) 52%, transparent 74%)',
         }}
       />
       <div
         className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[34rem] h-[34rem] rounded-full animate-dbl-drift-c"
         style={{
           background:
-            'radial-gradient(circle, rgba(245, 158, 11, 0.11) 0%, rgba(217, 119, 6, 0.03) 45%, transparent 70%)',
+            'radial-gradient(circle, rgba(245, 158, 11, 0.1) 0%, rgba(217, 119, 6, 0.03) 45%, transparent 70%)',
         }}
       />
 
-      {/* Live interactive Discovery Network canvas */}
+      {/* Precision SVG geometric orbital aperture rings */}
+      <svg
+        viewBox="0 0 900 900"
+        className="absolute -left-56 -top-48 w-[46rem] h-[46rem] opacity-25 animate-dbl-spin-slow"
+        fill="none"
+      >
+        <circle cx="450" cy="450" r="390" stroke="#5EEAD4" strokeWidth="1" strokeDasharray="18 14" />
+        <polygon
+          points="450,90 761.8,270 761.8,630 450,810 138.2,630 138.2,270"
+          stroke="#2DD4BF"
+          strokeWidth="1"
+          opacity="0.65"
+        />
+        <circle cx="450" cy="450" r="240" stroke="#FBBF24" strokeWidth="1" strokeDasharray="6 18" opacity="0.7" />
+      </svg>
+
+      <svg
+        viewBox="0 0 800 800"
+        className="absolute -right-52 -bottom-44 w-[42rem] h-[42rem] opacity-20 animate-dbl-spin-reverse"
+        fill="none"
+      >
+        <circle cx="400" cy="400" r="340" stroke="#99F6E4" strokeWidth="1" strokeDasharray="24 12" />
+        <rect
+          x="160"
+          y="160"
+          width="480"
+          height="480"
+          stroke="#2DD4BF"
+          strokeWidth="1"
+          transform="rotate(45 400 400)"
+          opacity="0.65"
+        />
+        <rect
+          x="195"
+          y="195"
+          width="410"
+          height="410"
+          stroke="#FBBF24"
+          strokeWidth="1"
+          opacity="0.55"
+        />
+      </svg>
+
+      {/* Live interactive faceted triangular lattice & floating wireframe prisms */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
     </div>
   );
