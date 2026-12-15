@@ -217,10 +217,10 @@ async function fetchTaskRows(
     const effectiveTiming =
       taskType === 'Other Activity'
         ? null
-        : taskType === 'Backup Observation' && r.linked_obs_timing
-          ? String(r.linked_obs_timing)
-          : r.timing
-            ? String(r.timing)
+        : r.timing
+          ? String(r.timing)
+          : taskType === 'Backup Observation' && r.linked_obs_timing
+            ? String(r.linked_obs_timing)
             : null;
     return {
       id: Number(r.id),
@@ -755,7 +755,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
     }
 
     const allowedAeKeys = new Set(getStrictAeEmailKeys(req.user, aeCtx));
-    const dbObservationCache = new Map<number, { timing: string }>();
+    const verifiedDbObservationIds = new Set<number>();
 
     // Pass 2: Validate Backup Observation items and enforce linking to an Observation only
     for (let i = 0; i < rawItems.length; i++) {
@@ -764,7 +764,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
       if (rawType !== 'Backup Observation') continue;
 
       const prefix = rawItems.length > 1 ? `Task #${i + 1}: ` : '';
-      const baseCheck = validateBaseTaskFields(rawObj, i, { skipTiming: true });
+      const baseCheck = validateBaseTaskFields(rawObj, i);
       if (baseCheck.ok === false) {
         res.status(400).json({ error: `${prefix}${baseCheck.error}` });
         return;
@@ -809,14 +809,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           });
           return;
         }
-        if (!targetObs.timing) {
-          res.status(400).json({
-            error: `${prefix}Linked Observation must have valid timing.`,
-          });
-          return;
-        }
         baseCheck.value.linkedDraftIndex = rawLinkedDraftIdx;
-        baseCheck.value.timing = targetObs.timing;
       } else if (rawLinkedObsId !== null) {
         if (!Number.isInteger(rawLinkedObsId) || rawLinkedObsId <= 0) {
           res.status(400).json({
@@ -824,8 +817,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           });
           return;
         }
-        let cachedObs = dbObservationCache.get(rawLinkedObsId);
-        if (!cachedObs) {
+        if (!verifiedDbObservationIds.has(rawLinkedObsId)) {
           const [obsRows] = await pool.query<mysql.RowDataPacket[]>(
             `SELECT
                id,
@@ -833,8 +825,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
                ae_user_id,
                ae_email,
                normalized_ae_email,
-               task_type,
-               timing
+               task_type
              FROM ae_daily_tasks
              WHERE id = ? AND is_active = 1
              LIMIT 1`,
@@ -873,20 +864,9 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             });
             return;
           }
-          const obsTimingCheck = validateAndNormalizeTiming(
-            obsRow.timing ? String(obsRow.timing) : ''
-          );
-          if (!obsTimingCheck.valid || !obsTimingCheck.normalized) {
-            res.status(400).json({
-              error: `${prefix}Linked Observation does not have a valid timing (${WORKING_HOURS_LABEL}).`,
-            });
-            return;
-          }
-          cachedObs = { timing: truncateStr(obsTimingCheck.normalized, 120)! };
-          dbObservationCache.set(rawLinkedObsId, cachedObs);
+          verifiedDbObservationIds.add(rawLinkedObsId);
         }
         baseCheck.value.linkedObservationId = rawLinkedObsId;
-        baseCheck.value.timing = cachedObs.timing;
       } else {
         res.status(400).json({
           error: `${prefix}Backup Observation must be linked to an Observation. Please select an Observation first.`,

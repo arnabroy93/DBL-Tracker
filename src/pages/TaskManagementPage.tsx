@@ -524,12 +524,14 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     for (let otherIdx = 0; otherIdx < draftRows.length; otherIdx++) {
       if (otherIdx === rowIdx) continue;
       const other = draftRows[otherIdx];
-      if (other.taskType === 'Other Activity' || other.taskType === 'Backup Observation') {
+      if (other.taskType === 'Other Activity') {
         continue;
       }
       if (
-        row.taskType === 'Backup Observation' &&
-        row.linkedObservationRef === `draft:${other.localId}`
+        (row.taskType === 'Backup Observation' &&
+          row.linkedObservationRef === `draft:${other.localId}`) ||
+        (other.taskType === 'Backup Observation' &&
+          other.linkedObservationRef === `draft:${row.localId}`)
       ) {
         continue;
       }
@@ -713,19 +715,14 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           );
           return;
         }
-        if (!selectedObs.timing) {
-          setFormError(
-            `${prefix}${selectedObs.timingError || 'Please select valid From & To timing on the linked Observation first.'}`
-          );
-          return;
-        }
-        normalizedTiming = selectedObs.timing;
         if (selectedObs.source === 'draft' && selectedObs.draftIndex !== null) {
           linkedDraftIndex = selectedObs.draftIndex;
         } else if (selectedObs.source === 'db' && selectedObs.dbId !== null) {
           linkedObservationId = selectedObs.dbId;
         }
-      } else if (row.taskType !== 'Other Activity') {
+      }
+
+      if (row.taskType !== 'Other Activity') {
         const timingCheck = validateClockRange(row.timingFrom, row.timingTo);
         if (!timingCheck.valid) {
           setFormError(
@@ -786,7 +783,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     for (let idx = 0; idx < preparedTasks.length; idx++) {
       const pTask = preparedTasks[idx];
       const timingStr = pTask.timing as string | undefined;
-      if (!timingStr || draftRows[idx].taskType === 'Backup Observation') continue;
+      if (!timingStr) continue;
 
       const rowConflicts = getTimingConflictsForDraftRow(idx, timingStr);
       if (rowConflicts.length > 0) {
@@ -983,7 +980,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   : [];
                 const rowTrainers = normCentre ? options.trainersByCentre[normCentre] || [] : [];
                 const rowTimingValidation =
-                  !rowIsOtherActivity && !rowIsBackup && (row.timingFrom.trim() || row.timingTo.trim())
+                  !rowIsOtherActivity && (row.timingFrom.trim() || row.timingTo.trim())
                     ? validateClockRange(row.timingFrom, row.timingTo)
                     : null;
                 const rowTimeConflicts =
@@ -1039,7 +1036,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                         : {}),
                                       ...(nextType !== 'Backup Observation'
                                         ? { linkedObservationRef: '' }
-                                        : { timingFrom: '', timingTo: '' }),
+                                        : {}),
                                       ...(nextType === 'Other Activity'
                                         ? { timingFrom: '', timingTo: '' }
                                         : {}),
@@ -1110,7 +1107,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             </span>
                           </label>
                           <span className="text-[11px] text-indigo-700">
-                            Timing is automatically taken from the linked Observation
+                            Linked for task numbering; select timing manually below
                           </span>
                         </div>
 
@@ -1360,141 +1357,94 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                         </div>
 
                         <div className="sm:col-span-2 lg:col-span-2">
-                          {rowIsBackup ? (
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Timing (From &amp; To) <span className="text-red-600">*</span>
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                Timing (From Linked Observation)
-                              </label>
+                              <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                From
+                              </span>
                               <input
-                                type="text"
-                                readOnly
-                                value={
-                                  !selectedObsChoice
-                                    ? ''
-                                    : selectedObsChoice.timing || ''
+                                type="time"
+                                value={row.timingFrom}
+                                min="06:00"
+                                max="21:00"
+                                onChange={(e) =>
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    timingFrom: e.target.value,
+                                  }))
                                 }
-                                placeholder={
-                                  !selectedObsChoice
-                                    ? 'Select Observation first'
-                                    : selectedObsChoice.timingError ||
-                                      'Waiting for linked Observation timing'
-                                }
-                                aria-label={`Task ${idx + 1} Backup Observation Timing`}
-                                className={`w-full px-3 py-2 text-xs border rounded-lg font-mono tabular-nums cursor-not-allowed focus:outline-none ${
-                                  selectedObsChoice?.timing
-                                    ? 'border-indigo-200 bg-indigo-50/70 text-indigo-900 font-semibold'
-                                    : 'border-slate-200 bg-slate-100 text-slate-500'
+                                required
+                                aria-label={`Task ${idx + 1} Timing From`}
+                                className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
+                                  rowTimingValidation &&
+                                  !rowTimingValidation.valid &&
+                                  row.timingFrom
+                                    ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
+                                    : rowTimeConflicts.length > 0
+                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
+                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
                               />
-                              <p
-                                className={`text-[11px] mt-1 ${
-                                  selectedObsChoice?.timing
-                                    ? 'text-indigo-700'
-                                    : selectedObsChoice?.timingError
-                                      ? 'text-red-600'
-                                      : 'text-slate-500'
-                                }`}
-                              >
-                                {selectedObsChoice?.timing
-                                  ? 'Synced from selected Observation'
-                                  : selectedObsChoice
-                                    ? selectedObsChoice.timingError ||
-                                      'Set valid timing on the linked Observation'
-                                    : 'Timing is inherited once an Observation is selected'}
-                              </p>
                             </div>
-                          ) : (
-                            <>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                Timing (From &amp; To) <span className="text-red-600">*</span>
-                              </label>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
-                                    From
-                                  </span>
-                                  <input
-                                    type="time"
-                                    value={row.timingFrom}
-                                    min="06:00"
-                                    max="21:00"
-                                    onChange={(e) =>
-                                      updateDraftRow(row.localId, (prev) => ({
-                                        ...prev,
-                                        timingFrom: e.target.value,
-                                      }))
-                                    }
-                                    required
-                                    aria-label={`Task ${idx + 1} Timing From`}
-                                    className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
-                                      rowTimingValidation &&
-                                      !rowTimingValidation.valid &&
-                                      row.timingFrom
-                                        ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                        : rowTimeConflicts.length > 0
-                                          ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                          : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
-                                    }`}
-                                  />
-                                </div>
-                                <div>
-                                  <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
-                                    To
-                                  </span>
-                                  <input
-                                    type="time"
-                                    value={row.timingTo}
-                                    min={row.timingFrom || '06:00'}
-                                    max="21:00"
-                                    onChange={(e) =>
-                                      updateDraftRow(row.localId, (prev) => ({
-                                        ...prev,
-                                        timingTo: e.target.value,
-                                      }))
-                                    }
-                                    required
-                                    aria-label={`Task ${idx + 1} Timing To`}
-                                    className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
-                                      rowTimingValidation && !rowTimingValidation.valid && row.timingTo
-                                        ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                        : rowTimeConflicts.length > 0
-                                          ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                          : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
-                                    }`}
-                                  />
-                                </div>
-                              </div>
-                              <p
-                                className={`text-[11px] mt-1 ${
-                                  rowTimingValidation
-                                    ? rowTimingValidation.valid
-                                      ? rowTimeConflicts.length > 0
-                                        ? 'text-amber-700 font-semibold'
-                                        : 'text-emerald-700'
-                                      : 'text-red-600'
-                                    : 'text-slate-500'
+                            <div>
+                              <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                To
+                              </span>
+                              <input
+                                type="time"
+                                value={row.timingTo}
+                                min={row.timingFrom || '06:00'}
+                                max="21:00"
+                                onChange={(e) =>
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    timingTo: e.target.value,
+                                  }))
+                                }
+                                required
+                                aria-label={`Task ${idx + 1} Timing To`}
+                                className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
+                                  rowTimingValidation && !rowTimingValidation.valid && row.timingTo
+                                    ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
+                                    : rowTimeConflicts.length > 0
+                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
+                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
-                              >
-                                {rowTimingValidation
-                                  ? rowTimingValidation.valid
-                                    ? `Selected: ${rowTimingValidation.normalized}`
-                                    : rowTimingValidation.error
-                                  : `Working hours: ${WORKING_HOURS_LABEL}`}
-                              </p>
-                              {rowTimeConflicts.length > 0 && rowTimingValidation?.valid && (
-                                <div
-                                  role="alert"
-                                  className="mt-2 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2"
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                                  <div>
-                                    <span className="font-bold">Same Time Alert:</span> A previous task already exists during{' '}
-                                    <span className="font-mono font-semibold">{rowTimingValidation.normalized}</span> —{' '}
-                                    {rowTimeConflicts.map((c) => c.summary).join('; ')}.
-                                  </div>
-                                </div>
-                              )}
-                            </>
+                              />
+                            </div>
+                          </div>
+                          <p
+                            className={`text-[11px] mt-1 ${
+                              rowTimingValidation
+                                ? rowTimingValidation.valid
+                                  ? rowTimeConflicts.length > 0
+                                    ? 'text-amber-700 font-semibold'
+                                    : 'text-emerald-700'
+                                  : 'text-red-600'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {rowTimingValidation
+                              ? rowTimingValidation.valid
+                                ? `Selected: ${rowTimingValidation.normalized}`
+                                : rowTimingValidation.error
+                              : `Working hours: ${WORKING_HOURS_LABEL}`}
+                          </p>
+                          {rowTimeConflicts.length > 0 && rowTimingValidation?.valid && (
+                            <div
+                              role="alert"
+                              className="mt-2 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                              <div>
+                                <span className="font-bold">Same Time Alert:</span> A previous task already exists during{' '}
+                                <span className="font-mono font-semibold">{rowTimingValidation.normalized}</span> —{' '}
+                                {rowTimeConflicts.map((c) => c.summary).join('; ')}.
+                              </div>
+                            </div>
                           )}
                         </div>
                       </div>
