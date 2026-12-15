@@ -49,7 +49,7 @@ export function getPool(): Pool {
   }
 
   if (!global._mysqlPool) {
-    global._mysqlPool = mysql.createPool({
+    const pool = mysql.createPool({
       host: env.mysql.host,
       port: env.mysql.port,
       user: env.mysql.user,
@@ -66,12 +66,22 @@ export function getPool(): Pool {
       dateStrings: ['DATE'],
       ...(env.mysql.ssl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
+    const poolEmitter = pool as unknown as { on?: (event: string, listener: (err: unknown) => void) => void };
+    if (typeof poolEmitter.on === 'function') {
+      poolEmitter.on('error', (err) => {
+        console.error('MySQL pool background error:', err);
+        if (isTransientMysqlConnectionError(err)) {
+          resetPoolCache();
+        }
+      });
+    }
+    global._mysqlPool = pool;
   }
 
   return global._mysqlPool;
 }
 
-function isTransientMysqlConnectionError(err: unknown): boolean {
+export function isTransientMysqlConnectionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { code?: string; message?: string };
   const code = String(e.code || '').toUpperCase();
@@ -299,6 +309,11 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND COLUMN_NAME = 'task_type'
               AND COLUMN_TYPE LIKE '%Interview%') AS has_interview_task_type,
            (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'remarks') AS has_task_remarks_col,
+           (SELECT COUNT(*)
             FROM users
             WHERE (
               LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
@@ -317,6 +332,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       const hasLinkedObsCol = Number(checkRows[0]?.has_linked_obs_col || 0);
       const hasThreadInitialCols = Number(checkRows[0]?.has_thread_initial_cols || 0);
       const hasInterviewTaskType = Number(checkRows[0]?.has_interview_task_type || 0);
+      const hasTaskRemarksCol = Number(checkRows[0]?.has_task_remarks_col || 0);
       const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
       if (
         tableCount >= REQUIRED_SCHEMA_TABLES.length &&
@@ -324,7 +340,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         hasTaskStatusCol >= 1 &&
         hasLinkedObsCol >= 1 &&
         hasThreadInitialCols >= 1 &&
-        hasInterviewTaskType >= 1
+        hasInterviewTaskType >= 1 &&
+        hasTaskRemarksCol >= 1
       ) {
         if (pendingAdminNameFixes > 0) {
           await applyAdminNameMigration(pool);
@@ -352,10 +369,11 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    const conn = await pool.getConnection();
+    let conn: PoolConnection | null = null;
     let tablesCreated = 0;
 
     try {
+      conn = await pool.getConnection();
       for (const stmt of statements) {
         await conn.query(stmt);
         if (/^CREATE TABLE/i.test(stmt)) {
@@ -466,6 +484,21 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         );
       }
 
+      // Ensure existing ae_daily_tasks table has remarks column
+      const [remarksColRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'remarks'`
+      );
+      if (Number(remarksColRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           ADD COLUMN remarks TEXT NULL AFTER description`
+        );
+      }
+
       // Ensure ae_task_mail_threads tracks start-of-day tasks for separating Additional Activity in reply emails
       const [threadInitialRows] = await conn.query<mysql.RowDataPacket[]>(
         `SELECT COUNT(*) AS cnt
@@ -491,7 +524,9 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       const message = err instanceof Error ? err.message : 'Schema initialization failed.';
       return { initialized: false, tablesCreated, error: message };
     } finally {
-      conn.release();
+      if (conn) {
+        conn.release();
+      }
       global._schemaInitPromise = undefined;
     }
   })();

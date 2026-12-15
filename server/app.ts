@@ -66,11 +66,18 @@ export function createApiApp(): Express {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Centralized API error handler (handles Multer limits and unexpected errors cleanly)
-  app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  // Centralized API error handler (handles Multer limits, JSON parse errors, and unexpected errors cleanly)
+  app.use('/api', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const errObj = err as { status?: number; statusCode?: number; message?: string } | null;
+    const rawStatus = Number(errObj?.status ?? errObj?.statusCode);
+    const status = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 400;
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
     console.error('API Error:', err);
-    res.status(400).json({ error: message });
+    res.status(status).json({ error: message });
   });
 
   return app;

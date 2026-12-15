@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { type Request, type Response, type NextFunction } from 'express';
 import mysql, { type PoolConnection } from 'mysql2/promise';
 import { env } from '../config/env.ts';
-import { getPool } from '../db/pool.ts';
+import { getPool, isTransientMysqlConnectionError, resetPoolCache } from '../db/pool.ts';
 import { canonicalizeUserDisplayName } from './normalize.ts';
 
 export type UserRole = 'ADMIN' | 'AE_MANAGER' | 'AE_MEMBER';
@@ -115,40 +115,48 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     return;
   }
 
-  try {
-    const pool = getPool();
-    const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      'SELECT id, name, email, role, state, centre_code, is_active FROM users WHERE id = ? LIMIT 1',
-      [payload.uid]
-    );
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const pool = getPool();
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        'SELECT id, name, email, role, state, centre_code, is_active FROM users WHERE id = ? LIMIT 1',
+        [payload.uid]
+      );
 
-    const userRow = rows[0];
-    if (!userRow || Number(userRow.is_active) !== 1) {
-      res.status(401).json({ error: 'Account is inactive or no longer exists.' });
+      const userRow = rows[0];
+      if (!userRow || Number(userRow.is_active) !== 1) {
+        res.status(401).json({ error: 'Account is inactive or no longer exists.' });
+        return;
+      }
+
+      const resolvedName = canonicalizeUserDisplayName(
+        String(userRow.email),
+        userRow.name ? String(userRow.name) : '',
+        String(userRow.role)
+      );
+      if (resolvedName && resolvedName !== String(userRow.name || '')) {
+        pool.query('UPDATE users SET name = ? WHERE id = ?', [resolvedName, userRow.id]).catch(() => {});
+      }
+
+      req.user = {
+        id: Number(userRow.id),
+        name: resolvedName || String(userRow.name || ''),
+        email: String(userRow.email),
+        role: userRow.role as UserRole,
+        state: userRow.state ? String(userRow.state) : null,
+        centre_code: userRow.centre_code ? String(userRow.centre_code) : null,
+      };
+      next();
+      return;
+    } catch (err) {
+      if (attempt === 1 && isTransientMysqlConnectionError(err)) {
+        resetPoolCache();
+        continue;
+      }
+      console.error('Auth verification failed:', err);
+      res.status(503).json({ error: 'Database unavailable while verifying session.' });
       return;
     }
-
-    const resolvedName = canonicalizeUserDisplayName(
-      String(userRow.email),
-      userRow.name ? String(userRow.name) : '',
-      String(userRow.role)
-    );
-    if (resolvedName && resolvedName !== String(userRow.name || '')) {
-      pool.query('UPDATE users SET name = ? WHERE id = ?', [resolvedName, userRow.id]).catch(() => {});
-    }
-
-    req.user = {
-      id: Number(userRow.id),
-      name: resolvedName || String(userRow.name || ''),
-      email: String(userRow.email),
-      role: userRow.role as UserRole,
-      state: userRow.state ? String(userRow.state) : null,
-      centre_code: userRow.centre_code ? String(userRow.centre_code) : null,
-    };
-    next();
-  } catch (err) {
-    console.error('Auth verification failed:', err);
-    res.status(503).json({ error: 'Database unavailable while verifying session.' });
   }
 }
 

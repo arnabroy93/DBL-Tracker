@@ -261,16 +261,21 @@ router.post('/auth/login', async (req: Request, res: Response) => {
 });
 
 router.post('/auth/logout', requireAuth, async (req: AuthRequest, res: Response) => {
-  await recordAuditLog({
-    userId: req.user?.id,
-    userEmail: req.user?.email,
-    userRole: req.user?.role,
-    action: 'USER_LOGOUT',
-    entityType: 'users',
-    entityId: req.user?.id,
-    ipAddress: req.ip,
-  });
-  res.json({ success: true });
+  try {
+    await recordAuditLog({
+      userId: req.user?.id,
+      userEmail: req.user?.email,
+      userRole: req.user?.role,
+      action: 'USER_LOGOUT',
+      entityType: 'users',
+      entityId: req.user?.id,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Logout error:', err);
+    res.json({ success: true });
+  }
 });
 
 router.get('/auth/me', requireAuth, (req: AuthRequest, res: Response) => {

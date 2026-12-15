@@ -535,7 +535,7 @@ export function LoginView({ authStatus, onRefreshStatus, onAuthenticated }: Logi
               <div>
                 <div className="text-sm font-semibold text-white">Daily Task Management</div>
                 <div className="text-xs text-slate-300/80 mt-1 leading-relaxed">
-                  Plan Observations, Backup Observations, Meetings, Trainings, and Interviews with time-conflict alerts.
+                  Plan Observations, Backup Observations, Meetings, Trainings, and Interviews with flexible scheduling.
                 </div>
               </div>
             </div>

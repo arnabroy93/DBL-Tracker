@@ -684,41 +684,46 @@ router.get(
 );
 
 router.get('/system/status', requireAuth, requireRole(['ADMIN', 'AE_MANAGER']), async (_req: AuthRequest, res: Response) => {
-  const configured = isMysqlConfigured();
-  const conn = await testMysqlConnection();
-  let reconciliation: Record<string, unknown> | null = null;
+  try {
+    const configured = isMysqlConfigured();
+    const conn = await testMysqlConnection();
+    let reconciliation: Record<string, unknown> | null = null;
 
-  if (conn.connected) {
-    try {
-      const pool = getPool();
-      const [counts] = await pool.query<mysql.RowDataPacket[]>(
-        `SELECT
-           (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION') AS raw_dbl_rows,
-           (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'IMPORTED') AS imported_dbl_rows,
-           (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'DUPLICATE') AS duplicate_dbl_rows,
-           (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'REJECTED') AS rejected_dbl_rows,
-           (SELECT COUNT(*) FROM dbl_observations WHERE is_active = 1) AS active_dbl_observations,
-           (SELECT COUNT(*) FROM scheduled_sessions WHERE is_active = 1) AS active_scheduled_sessions,
-           (SELECT COUNT(*) FROM ae_members WHERE is_active = 1) AS active_ae_alignment_rows,
-           (SELECT COUNT(*) FROM trainers WHERE is_active = 1) AS active_trainers,
-           (SELECT COUNT(*) FROM ae_tracking_sheet WHERE is_active = 1) AS active_ae_tracking_rows,
-           (SELECT COUNT(*) FROM data_quality_exceptions WHERE resolution_status = 'OPEN') AS open_exceptions`
-      );
-      reconciliation = counts[0] || null;
-    } catch {
-      reconciliation = null;
+    if (conn.connected) {
+      try {
+        const pool = getPool();
+        const [counts] = await pool.query<mysql.RowDataPacket[]>(
+          `SELECT
+             (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION') AS raw_dbl_rows,
+             (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'IMPORTED') AS imported_dbl_rows,
+             (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'DUPLICATE') AS duplicate_dbl_rows,
+             (SELECT COUNT(*) FROM raw_imported_rows WHERE dataset_type = 'DBL_OBSERVATION' AND ingestion_status = 'REJECTED') AS rejected_dbl_rows,
+             (SELECT COUNT(*) FROM dbl_observations WHERE is_active = 1) AS active_dbl_observations,
+             (SELECT COUNT(*) FROM scheduled_sessions WHERE is_active = 1) AS active_scheduled_sessions,
+             (SELECT COUNT(*) FROM ae_members WHERE is_active = 1) AS active_ae_alignment_rows,
+             (SELECT COUNT(*) FROM trainers WHERE is_active = 1) AS active_trainers,
+             (SELECT COUNT(*) FROM ae_tracking_sheet WHERE is_active = 1) AS active_ae_tracking_rows,
+             (SELECT COUNT(*) FROM data_quality_exceptions WHERE resolution_status = 'OPEN') AS open_exceptions`
+        );
+        reconciliation = counts[0] || null;
+      } catch {
+        reconciliation = null;
+      }
     }
-  }
 
-  res.json({
-    mysqlConfigured: configured,
-    mysqlConnected: conn.connected,
-    mysqlVersion: conn.version || null,
-    mysqlError: conn.error || null,
-    mysqlHost: env.mysql.host ? `${env.mysql.host}:${env.mysql.port}` : null,
-    mysqlDatabase: env.mysql.database,
-    reconciliation,
-  });
+    res.json({
+      mysqlConfigured: configured,
+      mysqlConnected: conn.connected,
+      mysqlVersion: conn.version || null,
+      mysqlError: conn.error || null,
+      mysqlHost: env.mysql.host ? `${env.mysql.host}:${env.mysql.port}` : null,
+      mysqlDatabase: env.mysql.database,
+      reconciliation,
+    });
+  } catch (err) {
+    console.error('System status error:', err);
+    res.status(500).json({ error: 'Failed to inspect system status.' });
+  }
 });
 
 router.post(
@@ -726,16 +731,21 @@ router.post(
   requireAuth,
   requireRole(['ADMIN']),
   async (req: AuthRequest, res: Response) => {
-    const result = await ensureSchemaInitialized();
-    await recordAuditLog({
-      userId: req.user?.id,
-      userEmail: req.user?.email,
-      userRole: req.user?.role,
-      action: 'SCHEMA_INITIALIZED',
-      details: result,
-      ipAddress: req.ip,
-    });
-    res.json(result);
+    try {
+      const result = await ensureSchemaInitialized();
+      await recordAuditLog({
+        userId: req.user?.id,
+        userEmail: req.user?.email,
+        userRole: req.user?.role,
+        action: 'SCHEMA_INITIALIZED',
+        details: result,
+        ipAddress: req.ip,
+      });
+      res.json(result);
+    } catch (err) {
+      console.error('Init schema error:', err);
+      res.status(500).json({ error: 'Failed to initialize database schema.' });
+    }
   }
 );
 

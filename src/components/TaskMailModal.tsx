@@ -671,6 +671,7 @@ export function TaskMailModal({
             <th className="px-2 py-2 font-bold border border-slate-300 text-center">Batch Type</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Timing</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Description</th>
+            <th className="px-2 py-2 font-bold border border-slate-300 text-left">Remarks</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-center">Status</th>
           </tr>
         </thead>
@@ -731,6 +732,9 @@ export function TaskMailModal({
               </td>
               <td className="px-2 py-2 border border-slate-300 text-slate-700 whitespace-pre-wrap break-words">
                 {t.description || '—'}
+              </td>
+              <td className="px-2 py-2 border border-slate-300 text-slate-700 whitespace-pre-wrap break-words">
+                {t.remarks || '—'}
               </td>
               <td className="px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
                 <span

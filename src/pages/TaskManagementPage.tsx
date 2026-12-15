@@ -11,7 +11,7 @@ import {
   Mail,
   Link2,
   AlertCircle,
-  AlertTriangle,
+  Pencil,
 } from 'lucide-react';
 import {
   AeDailyTaskRow,
@@ -184,32 +184,6 @@ function getTaskTypeBadgeClass(taskType: AeTaskType): string {
   }
 }
 
-function doTimingRangesOverlap(timingA: string, timingB: string): boolean {
-  const rA = parseTimingRange(timingA);
-  const rB = parseTimingRange(timingB);
-  if (
-    rA.startMinutes === Number.MAX_SAFE_INTEGER ||
-    rB.startMinutes === Number.MAX_SAFE_INTEGER
-  ) {
-    return false;
-  }
-  if (rA.startMinutes === rA.endMinutes && rB.startMinutes === rB.endMinutes) {
-    return rA.startMinutes === rB.startMinutes;
-  }
-  if (rA.startMinutes === rA.endMinutes) {
-    return rA.startMinutes >= rB.startMinutes && rA.startMinutes < rB.endMinutes;
-  }
-  if (rB.startMinutes === rB.endMinutes) {
-    return rB.startMinutes >= rA.startMinutes && rB.startMinutes < rA.endMinutes;
-  }
-  return Math.max(rA.startMinutes, rB.startMinutes) < Math.min(rA.endMinutes, rB.endMinutes);
-}
-
-interface TimingConflictDetail {
-  source: 'submitted' | 'draft';
-  summary: string;
-}
-
 function getBatchTypeBadgeClass(batchType: TaskBatchType | null): string {
   if (batchType === 'Pilot') return 'bg-teal-50 text-teal-800 border-teal-200';
   if (batchType === 'Control') return 'bg-purple-50 text-purple-800 border-purple-200';
@@ -229,6 +203,7 @@ interface DraftTaskRow {
   timingFrom: string;
   timingTo: string;
   description: string;
+  remarks: string;
 }
 
 let draftRowCounter = 1;
@@ -246,6 +221,7 @@ function createEmptyDraftRow(): DraftTaskRow {
     timingFrom: '',
     timingTo: '',
     description: '',
+    remarks: '',
   };
 }
 
@@ -260,6 +236,9 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
 
   const [submitting, setSubmitting] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
+  const [editingRemarksId, setEditingRemarksId] = useState<number | null>(null);
+  const [editingRemarksText, setEditingRemarksText] = useState('');
+  const [savingRemarksId, setSavingRemarksId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
@@ -297,16 +276,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
   const [mailDate, setMailDate] = useState(getTodayYmd);
   const [mailModalOpen, setMailModalOpen] = useState(false);
   const [notMentionedOpen, setNotMentionedOpen] = useState(false);
-  const [pendingConflictSubmit, setPendingConflictSubmit] = useState<{
-    preparedTasks: Array<Record<string, unknown>>;
-    taskTypesLabel: string;
-    conflicts: Array<{
-      rowNumber: number;
-      taskType: AeTaskType;
-      timing: string;
-      conflictSummaries: string[];
-    }>;
-  } | null>(null);
 
   const buildQueryString = () => {
     const sp = new URLSearchParams();
@@ -481,77 +450,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     return map;
   })();
 
-  const userTodayTasksWithTiming = todayTasks.filter(
-    (t) =>
-      (isAeMember ||
-        t.ae_user_id === user.id ||
-        t.ae_email.toLowerCase() === user.email.toLowerCase()) &&
-      Boolean(t.timing) &&
-      t.task_type !== 'Other Activity'
-  );
-
-  const getTimingConflictsForDraftRow = (
-    rowIdx: number,
-    candidateTiming: string
-  ): TimingConflictDetail[] => {
-    const row = draftRows[rowIdx];
-    if (!row || !candidateTiming || row.taskType === 'Other Activity') {
-      return [];
-    }
-    const conflicts: TimingConflictDetail[] = [];
-
-    for (const et of userTodayTasksWithTiming) {
-      if (!et.timing) continue;
-      if (
-        row.taskType === 'Backup Observation' &&
-        row.linkedObservationRef === `db:${et.id}`
-      ) {
-        continue;
-      }
-      if (doTimingRangesOverlap(candidateTiming, et.timing)) {
-        const extra = et.batch_code
-          ? ` · ${et.batch_code}`
-          : et.description
-            ? ` · ${et.description.slice(0, 35)}${et.description.length > 35 ? '...' : ''}`
-            : '';
-        conflicts.push({
-          source: 'submitted',
-          summary: `Submitted ${et.task_type} (${et.timing}${extra})`,
-        });
-      }
-    }
-
-    for (let otherIdx = 0; otherIdx < draftRows.length; otherIdx++) {
-      if (otherIdx === rowIdx) continue;
-      const other = draftRows[otherIdx];
-      if (other.taskType === 'Other Activity') {
-        continue;
-      }
-      if (
-        (row.taskType === 'Backup Observation' &&
-          row.linkedObservationRef === `draft:${other.localId}`) ||
-        (other.taskType === 'Backup Observation' &&
-          other.linkedObservationRef === `draft:${row.localId}`)
-      ) {
-        continue;
-      }
-      const otherTimingCheck =
-        other.timingFrom.trim() && other.timingTo.trim()
-          ? validateClockRange(other.timingFrom, other.timingTo)
-          : null;
-      if (!otherTimingCheck?.valid || !otherTimingCheck.normalized) continue;
-      if (doTimingRangesOverlap(candidateTiming, otherTimingCheck.normalized)) {
-        const otherTaskNum = draftTaskNumberByLocalId.get(other.localId) ?? otherIdx + 1;
-        conflicts.push({
-          source: 'draft',
-          summary: `Task #${otherTaskNum} in this form (${other.taskType}, ${otherTimingCheck.normalized})`,
-        });
-      }
-    }
-
-    return conflicts;
-  };
-
   const getObservationChoicesForRow = (rowLocalId: string) => {
     const draftChoices = draftRows
       .map((d, dIdx) => ({ d, dIdx }))
@@ -674,7 +572,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
       setTaskDate(currentDay);
       setDraftRows([createEmptyDraftRow()]);
       setMailDate(currentDay);
-      setPendingConflictSubmit(null);
       await loadTasks();
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Failed to submit tasks.');
@@ -759,6 +656,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         ...(linkedObservationId !== undefined ? { linkedObservationId } : {}),
         ...(linkedDraftIndex !== undefined ? { linkedDraftIndex } : {}),
         ...(normalizedTiming ? { timing: normalizedTiming } : {}),
+        ...(row.remarks.trim() ? { remarks: row.remarks.trim() } : {}),
         ...(rowIsObservation
           ? {
               centreCode: row.centreCode.trim(),
@@ -770,43 +668,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               description: row.description.trim(),
             }),
       });
-    }
-
-    // Check same-time / overlapping conflicts against today's previous tasks & current form rows
-    const detectedConflicts: Array<{
-      rowNumber: number;
-      taskType: AeTaskType;
-      timing: string;
-      conflictSummaries: string[];
-    }> = [];
-
-    for (let idx = 0; idx < preparedTasks.length; idx++) {
-      const pTask = preparedTasks[idx];
-      const timingStr = pTask.timing as string | undefined;
-      if (!timingStr) continue;
-
-      const rowConflicts = getTimingConflictsForDraftRow(idx, timingStr);
-      if (rowConflicts.length > 0) {
-        const rowDisplayNum = draftTaskNumberByLocalId.get(draftRows[idx].localId) ?? idx + 1;
-        detectedConflicts.push({
-          rowNumber: rowDisplayNum,
-          taskType: draftRows[idx].taskType,
-          timing: timingStr,
-          conflictSummaries: rowConflicts.map((c) => c.summary),
-        });
-      }
-    }
-
-    if (detectedConflicts.length > 0) {
-      setPendingConflictSubmit({
-        preparedTasks,
-        taskTypesLabel:
-          preparedTasks.length === 1
-            ? draftRows[0].taskType
-            : `${preparedTasks.length} tasks`,
-        conflicts: detectedConflicts,
-      });
-      return;
     }
 
     await submitPreparedTasks(preparedTasks);
@@ -842,6 +703,44 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
       setListError(err instanceof Error ? err.message : 'Unable to update task status.');
     } finally {
       setUpdatingStatusId(null);
+    }
+  };
+
+  const handleStartEditRemarks = (task: AeDailyTaskRow) => {
+    setListError(null);
+    setEditingRemarksId(task.id);
+    setEditingRemarksText(task.remarks || '');
+  };
+
+  const handleCancelEditRemarks = () => {
+    setEditingRemarksId(null);
+    setEditingRemarksText('');
+  };
+
+  const handleSaveRemarks = async (taskId: number) => {
+    setListError(null);
+    setSavingRemarksId(taskId);
+    try {
+      const res = await apiFetch<{ success: boolean; id: number; remarks: string | null }>(
+        `/api/tasks/${taskId}/remarks`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ remarks: editingRemarksText }),
+        }
+      );
+      const savedRemarks = res.remarks ?? null;
+      setTasks((prev) =>
+        prev.map((row) => (row.id === taskId ? { ...row, remarks: savedRemarks } : row))
+      );
+      setTodayTasks((prev) =>
+        prev.map((row) => (row.id === taskId ? { ...row, remarks: savedRemarks } : row))
+      );
+      setEditingRemarksId(null);
+      setEditingRemarksText('');
+    } catch (err: unknown) {
+      setListError(err instanceof Error ? err.message : 'Unable to update task remarks.');
+    } finally {
+      setSavingRemarksId(null);
     }
   };
 
@@ -983,10 +882,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   !rowIsOtherActivity && (row.timingFrom.trim() || row.timingTo.trim())
                     ? validateClockRange(row.timingFrom, row.timingTo)
                     : null;
-                const rowTimeConflicts =
-                  rowTimingValidation?.valid && rowTimingValidation.normalized
-                    ? getTimingConflictsForDraftRow(idx, rowTimingValidation.normalized)
-                    : [];
 
                 const obsChoices = rowIsBackup ? getObservationChoicesForRow(row.localId) : null;
                 const selectedObsChoice =
@@ -1383,9 +1278,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   !rowTimingValidation.valid &&
                                   row.timingFrom
                                     ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                    : rowTimeConflicts.length > 0
-                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
+                                    : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
                               />
                             </div>
@@ -1409,9 +1302,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
                                   rowTimingValidation && !rowTimingValidation.valid && row.timingTo
                                     ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                    : rowTimeConflicts.length > 0
-                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
+                                    : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
                               />
                             </div>
@@ -1420,9 +1311,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             className={`text-[11px] mt-1 ${
                               rowTimingValidation
                                 ? rowTimingValidation.valid
-                                  ? rowTimeConflicts.length > 0
-                                    ? 'text-amber-700 font-semibold'
-                                    : 'text-emerald-700'
+                                  ? 'text-emerald-700'
                                   : 'text-red-600'
                                 : 'text-slate-500'
                             }`}
@@ -1433,19 +1322,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 : rowTimingValidation.error
                               : `Working hours: ${WORKING_HOURS_LABEL}`}
                           </p>
-                          {rowTimeConflicts.length > 0 && rowTimingValidation?.valid && (
-                            <div
-                              role="alert"
-                              className="mt-2 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                              <div>
-                                <span className="font-bold">Same Time Alert:</span> A previous task already exists during{' '}
-                                <span className="font-mono font-semibold">{rowTimingValidation.normalized}</span> —{' '}
-                                {rowTimeConflicts.map((c) => c.summary).join('; ')}.
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </div>
                     ) : rowIsOtherActivity ? (
@@ -1499,9 +1375,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   !rowTimingValidation.valid &&
                                   row.timingFrom
                                     ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                    : rowTimeConflicts.length > 0
-                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
+                                    : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
                               />
                             </div>
@@ -1525,9 +1399,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
                                   rowTimingValidation && !rowTimingValidation.valid && row.timingTo
                                     ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
-                                    : rowTimeConflicts.length > 0
-                                      ? 'border-amber-400 focus:ring-amber-500/20 focus:border-amber-600'
-                                      : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
+                                    : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
                                 }`}
                               />
                             </div>
@@ -1536,9 +1408,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             className={`text-[11px] mt-1 ${
                               rowTimingValidation
                                 ? rowTimingValidation.valid
-                                  ? rowTimeConflicts.length > 0
-                                    ? 'text-amber-700 font-semibold'
-                                    : 'text-emerald-700'
+                                  ? 'text-emerald-700'
                                   : 'text-red-600'
                                 : 'text-slate-500'
                             }`}
@@ -1549,19 +1419,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 : rowTimingValidation.error
                               : `Working hours: ${WORKING_HOURS_LABEL}`}
                           </p>
-                          {rowTimeConflicts.length > 0 && rowTimingValidation?.valid && (
-                            <div
-                              role="alert"
-                              className="mt-2 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                              <div>
-                                <span className="font-bold">Same Time Alert:</span> A previous task already exists during{' '}
-                                <span className="font-mono font-semibold">{rowTimingValidation.normalized}</span> —{' '}
-                                {rowTimeConflicts.map((c) => c.summary).join('; ')}.
-                              </div>
-                            </div>
-                          )}
                         </div>
                         <div className="sm:col-span-7">
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -1583,6 +1440,25 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                         </div>
                       </div>
                     )}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Remarks{' '}
+                        <span className="text-[11px] font-normal text-slate-500">(Optional)</span>
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={row.remarks}
+                        onChange={(e) =>
+                          updateDraftRow(row.localId, (prev) => ({
+                            ...prev,
+                            remarks: e.target.value,
+                          }))
+                        }
+                        placeholder={`Enter remarks for ${row.taskType}...`}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
+                      />
+                    </div>
                   </div>
                 );
               })}
@@ -1657,7 +1533,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search AE, Center, Batch, Trainer, Description..."
+              placeholder="Search AE, Center, Batch, Trainer, Description, Remarks..."
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
             />
           </div>
@@ -1847,76 +1723,6 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         senderName={user.name}
       />
 
-      {pendingConflictSubmit && (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="same-time-alert-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white border border-amber-300 rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="px-5 py-4 border-b border-amber-200 flex items-center gap-3 bg-amber-50">
-              <div className="w-9 h-9 rounded-full bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5 text-amber-700" />
-              </div>
-              <div>
-                <h3 id="same-time-alert-title" className="text-sm font-bold text-amber-950">
-                  Same Time Alert — Task Already Exists
-                </h3>
-                <p className="text-xs text-amber-800">
-                  A previous task is already scheduled in the selected time slot.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-3 text-xs text-slate-700">
-              <div className="space-y-2">
-                {pendingConflictSubmit.conflicts.map((c, cIdx) => (
-                  <div
-                    key={`${c.rowNumber}-${cIdx}`}
-                    className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-1"
-                  >
-                    <div className="font-bold text-slate-900">
-                      Task #{c.rowNumber} · {c.taskType} ({c.timing})
-                    </div>
-                    <div className="text-[11px] text-amber-900">
-                      Overlaps with: {c.conflictSummaries.join('; ')}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="font-medium text-slate-800">
-                Do you still want to add {pendingConflictSubmit.taskTypesLabel} at the same time?
-              </p>
-            </div>
-
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setPendingConflictSubmit(null);
-                  setFormError(
-                    'Task not added: another task already exists in that time slot. Please change the timing or confirm adding it at the same time.'
-                  );
-                }}
-                className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-semibold rounded-lg cursor-pointer"
-              >
-                No, Change Time
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => submitPreparedTasks(pendingConflictSubmit.preparedTasks)}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg cursor-pointer"
-              >
-                {submitting ? 'Submitting...' : 'Yes, Add Task Anyway'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {listError && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-800">
           {listError}
@@ -1948,6 +1754,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Batch Type</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Timing</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Description</th>
+                  <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Remarks</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Status</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Submitted At</th>
                   <th className="px-3.5 py-3 font-semibold text-right whitespace-nowrap">Action</th>
@@ -2033,6 +1840,57 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                         </td>
                         <td className="px-3.5 py-3 text-slate-700 min-w-[220px] max-w-md whitespace-pre-wrap">
                           {t.description || <span className="text-slate-400">—</span>}
+                        </td>
+                        <td className="px-3.5 py-3 text-slate-700 min-w-[200px] max-w-sm whitespace-pre-wrap">
+                          {editingRemarksId === t.id ? (
+                            <div className="space-y-1.5">
+                              <textarea
+                                rows={2}
+                                value={editingRemarksText}
+                                onChange={(e) => setEditingRemarksText(e.target.value)}
+                                placeholder="Enter remarks..."
+                                disabled={savingRemarksId === t.id}
+                                aria-label={`Remarks for task ${t.id}`}
+                                className="w-full px-2.5 py-1.5 text-xs border border-teal-400 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600/30"
+                              />
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingRemarksId === t.id}
+                                  onClick={() => handleSaveRemarks(t.id)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white rounded-md cursor-pointer"
+                                >
+                                  {savingRemarksId === t.id ? 'Saving...' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingRemarksId === t.id}
+                                  onClick={handleCancelEditRemarks}
+                                  className="px-2 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-2 group">
+                              <span className="break-words">
+                                {t.remarks || <span className="text-slate-400">—</span>}
+                              </span>
+                              {canModify && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditRemarks(t)}
+                                  title={t.remarks ? 'Edit remarks' : 'Add remarks'}
+                                  aria-label={t.remarks ? `Edit remarks for task ${t.id}` : `Add remarks for task ${t.id}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-teal-700 hover:text-teal-900 hover:bg-teal-50 rounded cursor-pointer shrink-0"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>{t.remarks ? 'Edit' : 'Add'}</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         {canModify ? (

@@ -148,9 +148,9 @@ function buildTasksWhere(
   if (search) {
     const pat = `%${search}%`;
     clauses.push(
-      '(t.ae_name LIKE ? OR t.ae_email LIKE ? OR t.centre_code LIKE ? OR t.batch_code LIKE ? OR t.trainer_name LIKE ? OR t.timing LIKE ? OR t.description LIKE ?)'
+      '(t.ae_name LIKE ? OR t.ae_email LIKE ? OR t.centre_code LIKE ? OR t.batch_code LIKE ? OR t.trainer_name LIKE ? OR t.timing LIKE ? OR t.description LIKE ? OR t.remarks LIKE ?)'
     );
-    params.push(pat, pat, pat, pat, pat, pat, pat);
+    params.push(pat, pat, pat, pat, pat, pat, pat, pat);
   }
 
   return { whereSql: clauses.join(' AND '), params };
@@ -186,6 +186,7 @@ async function fetchTaskRows(
        t.batch_type,
        t.timing,
        t.description,
+       t.remarks,
        COALESCE(t.status, 'Pending') AS status,
        DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
        UNIX_TIMESTAMP(t.created_at) * 1000 AS created_at_ms
@@ -237,6 +238,7 @@ async function fetchTaskRows(
       batch_type: r.batch_type ? (String(r.batch_type) as TaskBatchType) : null,
       timing: effectiveTiming,
       description: r.description ? String(r.description) : null,
+      remarks: r.remarks ? String(r.remarks) : null,
       status,
       created_at: String(r.created_at),
       created_at_ms:
@@ -535,6 +537,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'Batch Type', key: 'batch_type', width: 14 },
       { header: 'Timing', key: 'timing', width: 22 },
       { header: 'Description', key: 'description', width: 42 },
+      { header: 'Remarks', key: 'remarks', width: 38 },
       { header: 'Status', key: 'status', width: 24 },
       { header: 'Submitted At', key: 'created_at', width: 20 },
     ];
@@ -548,6 +551,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
         batch_type: t.batch_type || '',
         timing: t.task_type === 'Other Activity' ? '' : t.timing || '',
         description: t.description || '',
+        remarks: t.remarks || '',
         status: t.status || 'Pending',
       });
     }
@@ -594,6 +598,7 @@ interface ValidatedTaskInsertItem {
   batchType: TaskBatchType | null;
   timing: string | null;
   description: string | null;
+  remarks: string | null;
   taskStatus: TaskStatus;
 }
 
@@ -659,6 +664,8 @@ function validateBaseTaskFields(
     }
   }
 
+  const remarks = truncateStr(cleanString(rawItem.remarks), 2000);
+
   const rawStatus = cleanString(rawItem.status);
   if (rawStatus === 'Cancel by HR' && taskType !== 'Interview') {
     return {
@@ -692,6 +699,7 @@ function validateBaseTaskFields(
       batchType,
       timing,
       description,
+      remarks,
       taskStatus,
     },
   };
@@ -901,8 +909,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           `INSERT INTO ae_daily_tasks
            (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id,
             centre_code, normalized_centre_code, batch_code, normalized_batch_code,
-            trainer_name, batch_type, timing, description, status, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            trainer_name, batch_type, timing, description, remarks, status, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
           [
             taskDate,
             req.user.id,
@@ -918,6 +926,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             item.batchType,
             item.timing,
             item.description,
+            item.remarks,
             item.taskStatus,
           ]
         );
@@ -940,8 +949,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           `INSERT INTO ae_daily_tasks
            (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id,
             centre_code, normalized_centre_code, batch_code, normalized_batch_code,
-            trainer_name, batch_type, timing, description, status, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            trainer_name, batch_type, timing, description, remarks, status, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
           [
             taskDate,
             req.user.id,
@@ -958,6 +967,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             item.batchType,
             item.timing,
             item.description,
+            item.remarks,
             item.taskStatus,
           ]
         );
@@ -995,6 +1005,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
          t.batch_type,
          t.timing,
          t.description,
+         t.remarks,
          COALESCE(t.status, 'Pending') AS status,
          DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          UNIX_TIMESTAMP(t.created_at) * 1000 AS created_at_ms
@@ -1033,6 +1044,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         batch_type: r.batch_type ? (String(r.batch_type) as TaskBatchType) : null,
         timing: r.task_type === 'Other Activity' ? null : r.timing ? String(r.timing) : null,
         description: r.description ? String(r.description) : null,
+        remarks: r.remarks ? String(r.remarks) : null,
         status: normalizeTaskStatus(r.status),
         created_at: String(r.created_at),
         created_at_ms:
@@ -1149,6 +1161,70 @@ router.patch('/tasks/:id/status', requireAuth, async (req: AuthRequest, res: Res
   } catch (err) {
     console.error('Update task status error:', err);
     res.status(500).json({ error: 'Failed to update task status.' });
+  }
+});
+
+router.patch('/tasks/:id/remarks', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+
+    const remarks = truncateStr(cleanString(req.body?.remarks), 2000);
+
+    await ensureSchemaInitialized();
+    const pool = getPool();
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      'SELECT id, ae_user_id, ae_email, normalized_ae_email, remarks FROM ae_daily_tasks WHERE id = ? AND is_active = 1 LIMIT 1',
+      [id]
+    );
+    const row = rows[0];
+    if (!row) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+
+    if (req.user.role === 'AE_MEMBER') {
+      const aeCtx = await loadAeIdentityContext(pool);
+      const allowedKeys = new Set(getStrictAeEmailKeys(req.user, aeCtx));
+      const rowEmail = row.ae_email ? String(row.ae_email).trim().toLowerCase() : '';
+      const rowNormEmail = row.normalized_ae_email
+        ? String(row.normalized_ae_email).trim().toLowerCase()
+        : '';
+      const isOwner =
+        Number(row.ae_user_id) === req.user.id ||
+        (rowEmail && allowedKeys.has(rowEmail)) ||
+        (rowNormEmail && allowedKeys.has(rowNormEmail));
+      if (!isOwner) {
+        res.status(403).json({ error: 'You can only update remarks for your own submitted tasks.' });
+        return;
+      }
+    }
+
+    await pool.query('UPDATE ae_daily_tasks SET remarks = ? WHERE id = ?', [remarks, id]);
+
+    await recordAuditLog({
+      userId: req.user.id,
+      userEmail: req.user.email,
+      userRole: req.user.role,
+      action: 'AE_TASK_REMARKS_UPDATED',
+      entityType: 'ae_daily_tasks',
+      entityId: id,
+      details: { previousRemarks: row.remarks || null, nextRemarks: remarks },
+      ipAddress: req.ip,
+    });
+
+    res.json({ success: true, id, remarks });
+  } catch (err) {
+    console.error('Update task remarks error:', err);
+    res.status(500).json({ error: 'Failed to update task remarks.' });
   }
 });
 

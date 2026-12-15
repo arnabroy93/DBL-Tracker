@@ -186,6 +186,7 @@ export interface AeDailyTaskRow {
   batch_type: TaskBatchType | null;
   timing: string | null;
   description: string | null;
+  remarks: string | null;
   status: AeTaskStatus;
   created_at: string;
   created_at_ms?: number | null;

@@ -39,6 +39,17 @@ export function isNetworkFetchError(err: unknown): boolean {
   );
 }
 
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+function isRetryableApiRequest(url: string, options: RequestInit): boolean {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return true;
+  return (
+    method === 'POST' &&
+    (url.startsWith('/api/auth/login') || url.startsWith('/api/auth/logout'))
+  );
+}
+
 export async function apiFetch<T = unknown>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (memoryAuthToken) {
@@ -53,46 +64,69 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
     headers.set('Content-Type', 'application/json');
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      ...options,
-      headers,
-    });
-  } catch (err: unknown) {
-    if (isNetworkFetchError(err)) {
-      const networkErr = new TypeError(
-        'Failed to fetch: unable to reach the server (network reset, proxy timeout, or file changed on disk).'
-      );
-      throw networkErr;
-    }
-    throw err;
-  }
+  const canRetry = isRetryableApiRequest(url, options);
+  const maxAttempts = canRetry ? 3 : 1;
 
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  let isJson = false;
-
-  if (text) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let res: Response;
     try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-      isJson = true;
-    } catch {
-      parsed = { error: `Request failed (${res.status}): unexpected non-JSON server response.` };
+      res = await fetch(url, {
+        ...options,
+        headers,
+      });
+    } catch (err: unknown) {
+      if (isNetworkFetchError(err)) {
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+          continue;
+        }
+        const networkErr = new TypeError(
+          'Failed to fetch: unable to reach the server (network reset, proxy timeout, or file changed on disk).'
+        );
+        throw networkErr;
+      }
+      throw err;
     }
-  } else {
-    isJson = true;
+
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    let isJson = false;
+
+    if (text) {
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+        isJson = true;
+      } catch {
+        parsed = {
+          error: TRANSIENT_GATEWAY_STATUSES.has(res.status)
+            ? `Server is temporarily unavailable (${res.status}). Please retry in a moment.`
+            : `Request failed (${res.status}): unexpected non-JSON server response.`,
+        };
+      }
+    } else {
+      isJson = true;
+    }
+
+    if (!res.ok) {
+      if (attempt < maxAttempts && TRANSIENT_GATEWAY_STATUSES.has(res.status)) {
+        await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+        continue;
+      }
+      throw new Error(String(parsed.error || `Request failed with status ${res.status}`));
+    }
+
+    if (!isJson) {
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+        continue;
+      }
+      throw new Error('Server returned an unexpected non-JSON response. Please refresh and try again.');
+    }
+
+    return parsed as T;
   }
 
-  if (!res.ok) {
-    throw new Error(String(parsed.error || `Request failed with status ${res.status}`));
-  }
-
-  if (!isJson) {
-    throw new Error('Server returned an unexpected non-JSON response. Please refresh and try again.');
-  }
-
-  return parsed as T;
+  throw new Error('Request failed after retrying.');
 }
 
 export async function downloadAuthenticatedFile(url: string, fallbackFilename: string): Promise<void> {
@@ -101,7 +135,18 @@ export async function downloadAuthenticatedFile(url: string, fallbackFilename: s
     headers.set('Authorization', `Bearer ${memoryAuthToken}`);
   }
 
-  const res = await fetch(url, { headers });
+  let res: Response | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    res = await fetch(url, { headers });
+    if (res.ok || !TRANSIENT_GATEWAY_STATUSES.has(res.status) || attempt === 3) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+  }
+
+  if (!res) {
+    throw new Error('Download failed: no response from server.');
+  }
   if (!res.ok) {
     const errText = await res.text();
     let msg = `Download failed (${res.status})`;
@@ -109,7 +154,9 @@ export async function downloadAuthenticatedFile(url: string, fallbackFilename: s
       const parsed = JSON.parse(errText) as { error?: string };
       if (parsed.error) msg = parsed.error;
     } catch {
-      // ignore
+      if (TRANSIENT_GATEWAY_STATUSES.has(res.status)) {
+        msg = `Server is temporarily unavailable (${res.status}). Please try downloading again.`;
+      }
     }
     throw new Error(msg);
   }

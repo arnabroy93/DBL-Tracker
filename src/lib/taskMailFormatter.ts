@@ -252,6 +252,7 @@ const EMAIL_TABLE_HEADERS = [
   'Batch Type',
   'Timing',
   'Description',
+  'Remarks',
   'Status',
 ] as const;
 
@@ -290,6 +291,7 @@ function buildPlainTextTable(rows: AeDailyTaskRow[]): string[] {
     t.batch_type || '—',
     t.task_type === 'Other Activity' ? '—' : t.timing || '—',
     (t.description || '—').replace(/\s+/g, ' ').trim(),
+    (t.remarks || '—').replace(/\s+/g, ' ').trim(),
     t.status || 'Pending',
   ]);
 
@@ -316,16 +318,17 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
 
   const colSpecs: Array<{ label: string; width: string; align: 'left' | 'center' }> = [
     { label: 'Task Date', width: '8%', align: 'left' },
-    { label: 'AE Name', width: '9%', align: 'left' },
-    { label: 'Task Type', width: '10%', align: 'left' },
-    { label: 'Linked Observation', width: '12%', align: 'left' },
+    { label: 'AE Name', width: '8%', align: 'left' },
+    { label: 'Task Type', width: '9%', align: 'left' },
+    { label: 'Linked Observation', width: '11%', align: 'left' },
     { label: 'Center Code', width: '6%', align: 'center' },
-    { label: 'Batch Code', width: '10%', align: 'left' },
-    { label: 'Trainer Name', width: '10%', align: 'left' },
+    { label: 'Batch Code', width: '9%', align: 'left' },
+    { label: 'Trainer Name', width: '9%', align: 'left' },
     { label: 'Batch Type', width: '6%', align: 'center' },
-    { label: 'Timing', width: '11%', align: 'left' },
-    { label: 'Description', width: '11%', align: 'left' },
-    { label: 'Status', width: '7%', align: 'center' },
+    { label: 'Timing', width: '10%', align: 'left' },
+    { label: 'Description', width: '9%', align: 'left' },
+    { label: 'Remarks', width: '9%', align: 'left' },
+    { label: 'Status', width: '6%', align: 'center' },
   ];
 
   return `<table cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;table-layout:auto;background-color:#ffffff;border:1px solid #cbd5e1;">
@@ -361,6 +364,9 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
           const descText = t.description
             ? escapeHtml(t.description).replace(/\n/g, '<br/>')
             : '<span style="color:#94a3b8;">&mdash;</span>';
+          const remarksText = t.remarks
+            ? escapeHtml(t.remarks).replace(/\n/g, '<br/>')
+            : '<span style="color:#94a3b8;">&mdash;</span>';
 
           const linkedObsCell =
             t.task_type === 'Backup Observation' && t.linked_observation_label
@@ -378,6 +384,7 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
             <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${batchBadge}</td>
             <td style="${tdBaseStyle}font-size:10.5px;color:#334155;white-space:nowrap;text-align:left;">${escapeHtml(t.task_type === 'Other Activity' ? '—' : t.timing || '—')}</td>
             <td style="${tdBaseStyle}color:#334155;text-align:left;">${descText}</td>
+            <td style="${tdBaseStyle}color:#334155;text-align:left;">${remarksText}</td>
             <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${statusBadge}</td>
           </tr>`;
         })
