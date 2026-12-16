@@ -289,6 +289,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'ae_daily_tasks'
               AND COLUMN_NAME = 'status'
               AND COLUMN_TYPE LIKE '%Rescheduled By Trainer%'
+              AND COLUMN_TYPE LIKE '%Done the planned%'
               AND COLUMN_TYPE LIKE '%Cancel by AE%'
               AND COLUMN_TYPE LIKE '%Cancel by HR%'
               AND COLUMN_TYPE NOT LIKE '%''Rescheduled''%') AS has_task_status_col,
@@ -422,13 +423,14 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       if (taskStatusRows.length === 0) {
         await conn.query(
           `ALTER TABLE ae_daily_tasks
-           ADD COLUMN status ENUM('Pending', 'Completed', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending' AFTER description,
+           ADD COLUMN status ENUM('Pending', 'Completed', 'Done the planned', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending' AFTER description,
            ADD KEY idx_ae_tasks_status (status)`
         );
       } else {
         const currentStatusCol = String(taskStatusRows[0]?.COLUMN_TYPE || '');
         const hasLegacyRescheduled = /'Rescheduled'/.test(currentStatusCol);
         const hasAllNewStatuses =
+          currentStatusCol.includes('Done the planned') &&
           currentStatusCol.includes('Rescheduled By Trainer') &&
           currentStatusCol.includes('Cancel by AE') &&
           currentStatusCol.includes('Cancel by HR');
@@ -436,7 +438,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
           if (hasLegacyRescheduled) {
             await conn.query(
               `ALTER TABLE ae_daily_tasks
-               MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
+               MODIFY COLUMN status ENUM('Pending', 'Completed', 'Done the planned', 'Rescheduled', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
             );
             await conn.query(
               `UPDATE ae_daily_tasks
@@ -446,7 +448,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
           }
           await conn.query(
             `ALTER TABLE ae_daily_tasks
-             MODIFY COLUMN status ENUM('Pending', 'Completed', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
+             MODIFY COLUMN status ENUM('Pending', 'Completed', 'Done the planned', 'Rescheduled By Trainer', 'Cancel by AE', 'Cancel by HR') NOT NULL DEFAULT 'Pending'`
           );
         }
       }

@@ -26,6 +26,7 @@ export type TaskBatchType = (typeof TASK_BATCH_TYPES)[number];
 export const TASK_STATUSES = [
   'Pending',
   'Completed',
+  'Done the planned',
   'Rescheduled By Trainer',
   'Cancel by AE',
   'Cancel by HR',
@@ -667,6 +668,12 @@ function validateBaseTaskFields(
   const remarks = truncateStr(cleanString(rawItem.remarks), 2000);
 
   const rawStatus = cleanString(rawItem.status);
+  if (rawStatus === 'Done the planned' && taskType !== 'Backup Observation') {
+    return {
+      ok: false,
+      error: 'Status "Done the planned" is only allowed when Task Type is Backup Observation.',
+    };
+  }
   if (rawStatus === 'Cancel by HR' && taskType !== 'Interview') {
     return {
       ok: false,
@@ -1096,7 +1103,7 @@ router.patch('/tasks/:id/status', requireAuth, async (req: AuthRequest, res: Res
     if (!nextStatus || !(TASK_STATUSES as readonly string[]).includes(nextStatus)) {
       res.status(400).json({
         error:
-          'Status must be Pending, Completed, Rescheduled By Trainer, Cancel by AE, or Cancel by HR.',
+          'Status must be Pending, Completed, Done the planned, Rescheduled By Trainer, Cancel by AE, or Cancel by HR.',
       });
       return;
     }
@@ -1110,6 +1117,13 @@ router.patch('/tasks/:id/status', requireAuth, async (req: AuthRequest, res: Res
     const row = rows[0];
     if (!row) {
       res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+
+    if (nextStatus === 'Done the planned' && String(row.task_type) !== 'Backup Observation') {
+      res.status(400).json({
+        error: 'Status "Done the planned" is only allowed when Task Type is Backup Observation.',
+      });
       return;
     }
 

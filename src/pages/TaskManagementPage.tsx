@@ -44,6 +44,13 @@ const NON_INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
   'Rescheduled By Trainer',
   'Cancel by AE',
 ];
+const BACKUP_OBSERVATION_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
+  'Pending',
+  'Completed',
+  'Done the planned',
+  'Rescheduled By Trainer',
+  'Cancel by AE',
+];
 const INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
   'Pending',
   'Completed',
@@ -53,19 +60,21 @@ const INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
 const ALL_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
   'Pending',
   'Completed',
+  'Done the planned',
   'Rescheduled By Trainer',
   'Cancel by AE',
   'Cancel by HR',
 ];
 
 function getStatusOptionsForTaskType(taskType: AeTaskType): AeTaskStatus[] {
-  return taskType === 'Interview'
-    ? INTERVIEW_TASK_STATUS_OPTIONS
-    : NON_INTERVIEW_TASK_STATUS_OPTIONS;
+  if (taskType === 'Interview') return INTERVIEW_TASK_STATUS_OPTIONS;
+  if (taskType === 'Backup Observation') return BACKUP_OBSERVATION_TASK_STATUS_OPTIONS;
+  return NON_INTERVIEW_TASK_STATUS_OPTIONS;
 }
 
 function getTaskStatusBadgeClass(status: AeTaskStatus | string): string {
   if (status === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+  if (status === 'Done the planned') return 'bg-green-800 text-white border-green-900';
   if (status === 'Rescheduled By Trainer') return 'bg-purple-50 text-purple-800 border-purple-200';
   if (status === 'Cancel by AE') return 'bg-red-50 text-red-800 border-red-200';
   if (status === 'Cancel by HR') return 'bg-rose-50 text-rose-800 border-rose-200';
@@ -925,6 +934,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                       item.taskStatus === 'Cancel by HR'
                                         ? { taskStatus: 'Pending' as AeTaskStatus }
                                         : {}),
+                                      ...(nextType !== 'Backup Observation' &&
+                                      item.taskStatus === 'Done the planned'
+                                        ? { taskStatus: 'Pending' as AeTaskStatus }
+                                        : {}),
                                       ...(nextType === 'Interview' &&
                                       item.taskStatus === 'Rescheduled By Trainer'
                                         ? { taskStatus: 'Pending' as AeTaskStatus }
@@ -969,10 +982,22 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 taskStatus: e.target.value as AeTaskStatus,
                               }))
                             }
-                            className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
+                            className={`px-2.5 py-1.5 text-xs border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700 ${
+                              row.taskStatus === 'Done the planned'
+                                ? 'bg-green-800 text-white border-green-900'
+                                : 'bg-white text-slate-900 border-slate-300'
+                            }`}
                           >
                             {rowStatusOptions.map((st) => (
-                              <option key={st} value={st}>
+                              <option
+                                key={st}
+                                value={st}
+                                className={
+                                  st === 'Done the planned'
+                                    ? 'bg-green-800 text-white font-semibold'
+                                    : 'bg-white text-slate-900'
+                                }
+                              >
                                 {st}
                               </option>
                             ))}
@@ -1577,6 +1602,13 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                 if (nextType && nextType !== 'Interview' && filterStatus === 'Cancel by HR') {
                   setFilterStatus('');
                 }
+                if (
+                  nextType &&
+                  nextType !== 'Backup Observation' &&
+                  filterStatus === 'Done the planned'
+                ) {
+                  setFilterStatus('');
+                }
                 if (nextType === 'Interview' && filterStatus === 'Rescheduled By Trainer') {
                   setFilterStatus('');
                 }
@@ -1906,7 +1938,15 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             )}`}
                           >
                             {rowStatusChoices.map((st) => (
-                              <option key={st} value={st}>
+                              <option
+                                key={st}
+                                value={st}
+                                className={
+                                  st === 'Done the planned'
+                                    ? 'bg-green-800 text-white font-semibold'
+                                    : 'bg-white text-slate-900'
+                                }
+                              >
                                 {st}
                               </option>
                             ))}

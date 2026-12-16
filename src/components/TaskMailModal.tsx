@@ -69,6 +69,7 @@ function getBatchTypeBadgeClass(batchType: TaskBatchType | null): string {
 
 function getStatusBadgeClass(status: AeTaskStatus): string {
   if (status === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+  if (status === 'Done the planned') return 'bg-green-800 text-white border-green-900';
   if (status === 'Rescheduled By Trainer') return 'bg-purple-50 text-purple-800 border-purple-200';
   if (status === 'Cancel by AE') return 'bg-red-50 text-red-800 border-red-200';
   if (status === 'Cancel by HR') return 'bg-rose-50 text-rose-800 border-rose-200';

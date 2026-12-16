@@ -229,6 +229,9 @@ function getStatusInlineBadgeStyle(status: AeTaskStatus): string {
   if (status === 'Completed') {
     return 'background-color:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;';
   }
+  if (status === 'Done the planned') {
+    return 'background-color:#166534;color:#ffffff;border:1px solid #14532d;';
+  }
   if (status === 'Rescheduled By Trainer') {
     return 'background-color:#faf5ff;color:#6b21a8;border:1px solid #e9d5ff;';
   }
@@ -353,6 +356,7 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
           const rawSt = String(t.status || 'Pending');
           const taskStatus: AeTaskStatus =
             rawSt === 'Completed' ||
+            rawSt === 'Done the planned' ||
             rawSt === 'Rescheduled By Trainer' ||
             rawSt === 'Cancel by AE' ||
             rawSt === 'Cancel by HR'

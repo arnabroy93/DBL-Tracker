@@ -167,6 +167,7 @@ export type TaskBatchType = 'Pilot' | 'Control' | 'Other';
 export type AeTaskStatus =
   | 'Pending'
   | 'Completed'
+  | 'Done the planned'
   | 'Rescheduled By Trainer'
   | 'Cancel by AE'
   | 'Cancel by HR';
