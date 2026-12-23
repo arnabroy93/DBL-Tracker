@@ -2373,15 +2373,29 @@ export async function getTrainerAnalytics(filters: AnalyticsFilters, user: AuthU
     const pilotBatchStatus = inPilot ? Array.from(entry.rawPilotBatchStatuses) : [];
     const pilotBatchScheduled = inPilot ? entry.rawPilotScheduled : 0;
     const pilotBatchConducted = inPilot ? entry.rawPilotConducted : 0;
-    const pilotBatchObservations = inPilot ? entry.rawPilotObsCount : 0;
-    const pilotBatchObservedBy = inPilot ? Array.from(entry.rawPilotObservers).sort() : [];
+    const pilotBatchObservations = inPilot
+      ? entry.rawPilotObsCount + entry.rawControlObsCount + entry.rawOtherObsCount
+      : 0;
+    const pilotBatchObservedBy = inPilot
+      ? Array.from(
+          new Set([
+            ...entry.rawPilotObservers,
+            ...entry.rawControlObservers,
+            ...entry.rawOtherObservers,
+          ])
+        ).sort()
+      : [];
 
     // If trainer already is in Pilot Batch, don't consider under Control Batch
     const controlBatchStatus = inControl ? Array.from(entry.rawControlBatchStatuses) : [];
     const controlBatchScheduled = inControl ? entry.rawControlScheduled : 0;
     const controlBatchConducted = inControl ? entry.rawControlConducted : 0;
-    const controlBatchObservations = inControl ? entry.rawControlObsCount : 0;
-    const controlBatchObservedBy = inControl ? Array.from(entry.rawControlObservers).sort() : [];
+    const controlBatchObservations = inControl
+      ? entry.rawControlObsCount + entry.rawOtherObsCount
+      : 0;
+    const controlBatchObservedBy = inControl
+      ? Array.from(new Set([...entry.rawControlObservers, ...entry.rawOtherObservers])).sort()
+      : [];
 
     // If trainer already is in Pilot Batch or Control Batch, don't consider under Other Batch
     const inOther = !inPilot && !inControl;
