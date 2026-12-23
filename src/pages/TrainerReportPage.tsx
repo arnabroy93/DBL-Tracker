@@ -394,21 +394,21 @@ export function TrainerReportPage({
           [
             'Trainer Name',
             'Emp Code',
-            'Pilot Batch Status',
-            'Pilot Batch Scheduled',
-            'Pilot Batch Conducted',
-            'Pilot Batch Observation',
-            'Pilot Batch Observed By (AE Name)',
-            'Control Batch Status',
-            'Control Batch Scheduled',
-            'Control Batch Conducted',
-            'Control Batch Observation',
-            'Control Batch Observed By (AE Name)',
-            'Other Batch Status',
-            'Other Batch Scheduled',
-            'Other Batch Conducted',
-            'Other Batch Observation',
-            'Other Batch Observed By (AE Name)',
+            'Pilot Faculty Status',
+            'Pilot Faculty Scheduled',
+            'Pilot Faculty Conducted',
+            'Pilot Faculty Observation',
+            'Pilot Faculty Observed By (AE Name)',
+            'Control Faculty Status',
+            'Control Faculty Scheduled',
+            'Control Faculty Conducted',
+            'Control Faculty Observation',
+            'Control Faculty Observed By (AE Name)',
+            'Other Faculty Status',
+            'Other Faculty Scheduled',
+            'Other Faculty Conducted',
+            'Other Faculty Observation',
+            'Other Faculty Observed By (AE Name)',
           ],
         ],
         body: bodyRows,
@@ -663,7 +663,7 @@ export function TrainerReportPage({
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="text-xs font-medium text-slate-500">Pilot Batch (Sched / Cond)</div>
+              <div className="text-xs font-medium text-slate-500">Pilot Faculty (Sched / Cond)</div>
               <div className="mt-2 text-2xl font-bold text-teal-800 font-mono tabular-nums">
                 {loading ? '—' : `${totals.pilotScheduled.toLocaleString()} / ${totals.pilotConducted.toLocaleString()}`}
               </div>
@@ -680,7 +680,7 @@ export function TrainerReportPage({
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="text-xs font-medium text-slate-500">Control Batch (Sched / Cond)</div>
+              <div className="text-xs font-medium text-slate-500">Control Faculty (Sched / Cond)</div>
               <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {loading ? '—' : `${totals.controlScheduled.toLocaleString()} / ${totals.controlConducted.toLocaleString()}`}
               </div>
@@ -697,7 +697,7 @@ export function TrainerReportPage({
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="text-xs font-medium text-slate-500">Other Batch (Sched / Cond)</div>
+              <div className="text-xs font-medium text-slate-500">Other Faculty (Sched / Cond)</div>
               <div className="mt-2 text-2xl font-bold text-slate-900 font-mono tabular-nums">
                 {loading ? '—' : `${totals.otherScheduled.toLocaleString()} / ${totals.otherConducted.toLocaleString()}`}
               </div>
@@ -768,13 +768,13 @@ export function TrainerReportPage({
                   Emp Code
                 </th>
                 <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-teal-50 text-teal-900 border-b border-r border-slate-200">
-                  Pilot Batch
+                  Pilot Faculty
                 </th>
                 <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-100 text-slate-800 border-b border-r border-slate-200">
-                  Control Batch
+                  Control Faculty
                 </th>
                 <th colSpan={5} className="px-2 py-1.5 text-[11px] font-bold text-center bg-slate-50 text-slate-700 border-b border-slate-200">
-                  Other Batch
+                  Other Faculty
                 </th>
               </tr>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -859,7 +859,7 @@ export function TrainerReportPage({
                       {tr.employeeCode || '—'}
                     </td>
 
-                    {/* Pilot Batch */}
+                    {/* Pilot Faculty */}
                     <td className="px-2 py-2.5 text-[11px] text-slate-700">
                       {tr.pilotBatchStatus.length > 0 ? (
                         <span className="font-medium text-teal-900">{tr.pilotBatchStatus.join(', ')}</span>
@@ -896,7 +896,7 @@ export function TrainerReportPage({
                       )}
                     </td>
 
-                    {/* Control Batch */}
+                    {/* Control Faculty */}
                     <td className="px-2 py-2.5 text-[11px] text-slate-700">
                       {tr.controlBatchStatus.length > 0 ? (
                         <span className="font-medium text-slate-800">{tr.controlBatchStatus.join(', ')}</span>
@@ -933,7 +933,7 @@ export function TrainerReportPage({
                       )}
                     </td>
 
-                    {/* Other Batch */}
+                    {/* Other Faculty */}
                     <td className="px-2 py-2.5 text-[11px] text-slate-700">
                       {tr.otherBatchStatus.length > 0 ? (
                         <span className="font-medium text-slate-800">{tr.otherBatchStatus.join(', ')}</span>
