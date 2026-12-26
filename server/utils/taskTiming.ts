@@ -122,3 +122,73 @@ export function validateAndNormalizeTiming(raw: string): TimingValidationResult 
     normalized,
   };
 }
+
+export function validateAndNormalizeDuration(
+  rawValue: unknown,
+  rawUnit: unknown
+): TimingValidationResult {
+  const valStr = rawValue !== undefined && rawValue !== null ? String(rawValue).trim() : '';
+  if (!valStr) {
+    return { valid: true, normalized: '' };
+  }
+
+  if (!/^\d+(?:\.\d{1,2})?$/.test(valStr)) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration must be a valid positive number (up to 2 decimal places).',
+    };
+  }
+
+  const num = Number(valStr);
+  if (!Number.isFinite(num) || num <= 0) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration must be greater than 0.',
+    };
+  }
+
+  const unitStr = rawUnit !== undefined && rawUnit !== null ? String(rawUnit).trim().toLowerCase() : '';
+  const isMinutes = unitStr === 'minutes' || unitStr === 'minute' || unitStr === 'min' || unitStr === 'mins';
+  const isHour = unitStr === 'hour' || unitStr === 'hours' || unitStr === 'hr' || unitStr === 'hrs';
+
+  if (!isMinutes && !isHour) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration unit must be Minutes or Hour.',
+    };
+  }
+
+  if (isMinutes && num > 1440) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration cannot exceed 1440 Minutes (24 Hours).',
+    };
+  }
+
+  if (isHour && num > 24) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration cannot exceed 24 Hours.',
+    };
+  }
+
+  const cleanNum = Number.isInteger(num) ? String(num) : String(num).replace(/\.?0+$/, '');
+  const unitLabel = isMinutes
+    ? num === 1
+      ? 'Minute'
+      : 'Minutes'
+    : num === 1
+      ? 'Hour'
+      : 'Hours';
+
+  return {
+    valid: true,
+    normalized: `${cleanNum} ${unitLabel}`,
+  };
+}
+

@@ -224,3 +224,62 @@ export function validateClockRange(from24: string, to24: string): TimingValidati
   return validateAndNormalizeTiming(`${startStr} - ${endStr}`);
 }
 
+export function validateAndNormalizeDuration(
+  rawValue: string,
+  rawUnit: 'Minutes' | 'Hour'
+): TimingValidationResult {
+  const valStr = rawValue.trim();
+  if (!valStr) {
+    return { valid: true, normalized: '' };
+  }
+
+  if (!/^\d+(?:\.\d{1,2})?$/.test(valStr)) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Enter a valid positive number (up to 2 decimal places).',
+    };
+  }
+
+  const num = Number(valStr);
+  if (!Number.isFinite(num) || num <= 0) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration must be greater than 0.',
+    };
+  }
+
+  if (rawUnit === 'Minutes' && num > 1440) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration cannot exceed 1440 Minutes (24 Hours).',
+    };
+  }
+
+  if (rawUnit === 'Hour' && num > 24) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration cannot exceed 24 Hours.',
+    };
+  }
+
+  const cleanNum = Number.isInteger(num) ? String(num) : String(num).replace(/\.?0+$/, '');
+  const unitLabel =
+    rawUnit === 'Minutes'
+      ? num === 1
+        ? 'Minute'
+        : 'Minutes'
+      : num === 1
+        ? 'Hour'
+        : 'Hours';
+
+  return {
+    valid: true,
+    normalized: `${cleanNum} ${unitLabel}`,
+  };
+}
+
+

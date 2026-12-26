@@ -4,7 +4,10 @@ import mysql from 'mysql2/promise';
 import { ensureSchemaInitialized, getPool } from '../db/pool.ts';
 import { type AuthRequest, type AuthUser, recordAuditLog, requireAuth } from '../utils/auth.ts';
 import { cleanString, normalizeAeEmail, normalizeCode } from '../utils/normalize.ts';
-import { validateAndNormalizeTiming, WORKING_HOURS_LABEL } from '../utils/taskTiming.ts';
+import {
+  validateAndNormalizeDuration,
+  validateAndNormalizeTiming,
+} from '../utils/taskTiming.ts';
 import { type AeIdentityContext, loadAeIdentityContext } from '../services/aeIdentityService.ts';
 
 const router = Router();
@@ -15,6 +18,7 @@ export const TASK_TYPES = [
   'Meeting',
   'Training',
   'Interview',
+  'Mock Interview',
   'Other Activity',
 ] as const;
 
@@ -216,14 +220,11 @@ async function fetchTaskRows(
     ].filter(Boolean);
     const linkedObsLabel =
       linkedObsId && linkedObsParts.length > 0 ? linkedObsParts.join(' · ') : null;
-    const effectiveTiming =
-      taskType === 'Other Activity'
-        ? null
-        : r.timing
-          ? String(r.timing)
-          : taskType === 'Backup Observation' && r.linked_obs_timing
-            ? String(r.linked_obs_timing)
-            : null;
+    const effectiveTiming = r.timing
+      ? String(r.timing)
+      : taskType === 'Backup Observation' && r.linked_obs_timing
+        ? String(r.linked_obs_timing)
+        : null;
     return {
       id: Number(r.id),
       task_date: String(r.task_date),
@@ -445,6 +446,7 @@ router.get('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
     let meetingTasks = 0;
     let trainingTasks = 0;
     let interviewTasks = 0;
+    let mockInterviewTasks = 0;
     let otherActivityTasks = 0;
     let completedTasks = 0;
     let pendingTasks = 0;
@@ -455,6 +457,7 @@ router.get('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
       else if (t.task_type === 'Meeting') meetingTasks++;
       else if (t.task_type === 'Training') trainingTasks++;
       else if (t.task_type === 'Interview') interviewTasks++;
+      else if (t.task_type === 'Mock Interview') mockInterviewTasks++;
       else if (t.task_type === 'Other Activity') otherActivityTasks++;
       if (t.status === 'Completed') completedTasks++;
       else if (t.status === 'Pending') pendingTasks++;
@@ -497,6 +500,7 @@ router.get('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         meetingTasks,
         trainingTasks,
         interviewTasks,
+        mockInterviewTasks,
         otherActivityTasks,
         completedTasks,
         pendingTasks,
@@ -536,7 +540,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'Batch Code', key: 'batch_code', width: 20 },
       { header: 'Trainer Name', key: 'trainer_name', width: 26 },
       { header: 'Batch Type', key: 'batch_type', width: 14 },
-      { header: 'Timing', key: 'timing', width: 22 },
+      { header: 'Timing / Duration', key: 'timing', width: 22 },
       { header: 'Description', key: 'description', width: 42 },
       { header: 'Remarks', key: 'remarks', width: 38 },
       { header: 'Status', key: 'status', width: 24 },
@@ -550,7 +554,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
         batch_code: t.batch_code || '',
         trainer_name: t.trainer_name || '',
         batch_type: t.batch_type || '',
-        timing: t.task_type === 'Other Activity' ? '' : t.timing || '',
+        timing: t.timing || '',
         description: t.description || '',
         remarks: t.remarks || '',
         status: t.status || 'Pending',
@@ -633,6 +637,36 @@ function validateBaseTaskFields(
       return { ok: false, error: timingValidation.error || 'Invalid Timing.' };
     }
     timing = truncateStr(timingValidation.normalized, 120);
+  } else if (taskType === 'Other Activity') {
+    const rawDurationValue = rawItem.durationValue;
+    const rawDurationUnit = rawItem.durationUnit;
+    const hasStructuredDuration =
+      rawDurationValue !== undefined &&
+      rawDurationValue !== null &&
+      String(rawDurationValue).trim() !== '';
+    if (hasStructuredDuration) {
+      const durationValidation = validateAndNormalizeDuration(rawDurationValue, rawDurationUnit);
+      if (!durationValidation.valid) {
+        return { ok: false, error: durationValidation.error || 'Invalid Total Duration.' };
+      }
+      timing = truncateStr(durationValidation.normalized, 120);
+    } else if (rawItem.timing !== undefined && rawItem.timing !== null && String(rawItem.timing).trim() !== '') {
+      const rawTimingStr = String(rawItem.timing).trim();
+      const durMatch = rawTimingStr.match(/^(\d+(?:\.\d{1,2})?)\s+(Minutes?|Hours?|Mins?|Hrs?)$/i);
+      if (!durMatch) {
+        return {
+          ok: false,
+          error: 'Total Duration for Other Activity must be formatted like "45 Minutes" or "1.5 Hours".',
+        };
+      }
+      const durationValidation = validateAndNormalizeDuration(durMatch[1], durMatch[2]);
+      if (!durationValidation.valid) {
+        return { ok: false, error: durationValidation.error || 'Invalid Total Duration.' };
+      }
+      timing = truncateStr(durationValidation.normalized, 120);
+    } else {
+      timing = null;
+    }
   } else {
     timing = null;
   }
@@ -1049,7 +1083,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         batch_code: r.batch_code ? String(r.batch_code) : null,
         trainer_name: r.trainer_name ? String(r.trainer_name) : null,
         batch_type: r.batch_type ? (String(r.batch_type) as TaskBatchType) : null,
-        timing: r.task_type === 'Other Activity' ? null : r.timing ? String(r.timing) : null,
+        timing: r.timing ? String(r.timing) : null,
         description: r.description ? String(r.description) : null,
         remarks: r.remarks ? String(r.remarks) : null,
         status: normalizeTaskStatus(r.status),

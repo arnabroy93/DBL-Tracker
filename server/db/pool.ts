@@ -308,7 +308,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
             WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'ae_daily_tasks'
               AND COLUMN_NAME = 'task_type'
-              AND COLUMN_TYPE LIKE '%Interview%') AS has_interview_task_type,
+              AND COLUMN_TYPE LIKE '%Interview%'
+              AND COLUMN_TYPE LIKE '%Mock Interview%') AS has_interview_task_type,
            (SELECT COUNT(*)
             FROM INFORMATION_SCHEMA.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
@@ -469,7 +470,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         );
       }
 
-      // Ensure ae_daily_tasks.task_type ENUM includes Interview
+      // Ensure ae_daily_tasks.task_type ENUM includes Interview and Mock Interview
       const [taskTypeRows] = await conn.query<mysql.RowDataPacket[]>(
         `SELECT COLUMN_TYPE
          FROM INFORMATION_SCHEMA.COLUMNS
@@ -479,10 +480,13 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
          LIMIT 1`
       );
       const currentTaskTypeCol = String(taskTypeRows[0]?.COLUMN_TYPE || '');
-      if (currentTaskTypeCol && !currentTaskTypeCol.includes('Interview')) {
+      if (
+        currentTaskTypeCol &&
+        (!currentTaskTypeCol.includes('Interview') || !currentTaskTypeCol.includes('Mock Interview'))
+      ) {
         await conn.query(
           `ALTER TABLE ae_daily_tasks
-           MODIFY COLUMN task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Other Activity') NOT NULL`
+           MODIFY COLUMN task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Mock Interview', 'Other Activity') NOT NULL`
         );
       }
 

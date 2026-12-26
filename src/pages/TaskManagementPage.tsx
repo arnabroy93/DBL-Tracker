@@ -19,10 +19,12 @@ import {
   AeTaskType,
   AuthUser,
   TaskBatchType,
+  TaskDurationUnit,
 } from '../types/index.ts';
 import { apiFetch, downloadAuthenticatedFile } from '../lib/api.ts';
 import { formatDisplayDate, parseTimingRange } from '../lib/taskMailFormatter.ts';
 import {
+  validateAndNormalizeDuration,
   validateClockRange,
   WORKING_HOURS_LABEL,
 } from '../lib/taskTiming.ts';
@@ -34,6 +36,7 @@ const TASK_TYPE_OPTIONS: AeTaskType[] = [
   'Meeting',
   'Training',
   'Interview',
+  'Mock Interview',
   'Other Activity',
 ];
 
@@ -153,6 +156,7 @@ interface TaskSummary {
   meetingTasks: number;
   trainingTasks: number;
   interviewTasks: number;
+  mockInterviewTasks: number;
   otherActivityTasks: number;
   completedTasks: number;
   pendingTasks: number;
@@ -186,6 +190,8 @@ function getTaskTypeBadgeClass(taskType: AeTaskType): string {
       return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'Interview':
       return 'bg-pink-50 text-pink-800 border-pink-200';
+    case 'Mock Interview':
+      return 'bg-cyan-50 text-cyan-800 border-cyan-200';
     case 'Other Activity':
       return 'bg-slate-100 text-slate-700 border-slate-300';
     default:
@@ -211,6 +217,8 @@ interface DraftTaskRow {
   batchType: TaskBatchType;
   timingFrom: string;
   timingTo: string;
+  durationValue: string;
+  durationUnit: TaskDurationUnit;
   description: string;
   remarks: string;
 }
@@ -229,6 +237,8 @@ function createEmptyDraftRow(): DraftTaskRow {
     batchType: 'Pilot',
     timingFrom: '',
     timingTo: '',
+    durationValue: '',
+    durationUnit: 'Minutes',
     description: '',
     remarks: '',
   };
@@ -260,6 +270,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     meetingTasks: 0,
     trainingTasks: 0,
     interviewTasks: 0,
+    mockInterviewTasks: 0,
     otherActivityTasks: 0,
     completedTasks: 0,
     pendingTasks: 0,
@@ -340,6 +351,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           meetingTasks: 0,
           trainingTasks: 0,
           interviewTasks: 0,
+          mockInterviewTasks: 0,
           otherActivityTasks: 0,
           completedTasks: 0,
           pendingTasks: 0,
@@ -628,6 +640,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         }
       }
 
+      let durationPayload:
+        | { durationValue: string; durationUnit: TaskDurationUnit; timing: string }
+        | undefined;
+
       if (row.taskType !== 'Other Activity') {
         const timingCheck = validateClockRange(row.timingFrom, row.timingTo);
         if (!timingCheck.valid) {
@@ -637,6 +653,17 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           return;
         }
         normalizedTiming = timingCheck.normalized;
+      } else if (row.durationValue.trim()) {
+        const durationCheck = validateAndNormalizeDuration(row.durationValue, row.durationUnit);
+        if (!durationCheck.valid) {
+          setFormError(`${prefix}${durationCheck.error || 'Invalid Total Duration.'}`);
+          return;
+        }
+        durationPayload = {
+          durationValue: row.durationValue.trim(),
+          durationUnit: row.durationUnit,
+          timing: durationCheck.normalized,
+        };
       }
 
       if (rowIsObservation) {
@@ -665,6 +692,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         ...(linkedObservationId !== undefined ? { linkedObservationId } : {}),
         ...(linkedDraftIndex !== undefined ? { linkedDraftIndex } : {}),
         ...(normalizedTiming ? { timing: normalizedTiming } : {}),
+        ...(durationPayload ? durationPayload : {}),
         ...(row.remarks.trim() ? { remarks: row.remarks.trim() } : {}),
         ...(rowIsObservation
           ? {
@@ -891,6 +919,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   !rowIsOtherActivity && (row.timingFrom.trim() || row.timingTo.trim())
                     ? validateClockRange(row.timingFrom, row.timingTo)
                     : null;
+                const rowDurationValidation =
+                  rowIsOtherActivity && row.durationValue.trim()
+                    ? validateAndNormalizeDuration(row.durationValue, row.durationUnit)
+                    : null;
 
                 const obsChoices = rowIsBackup ? getObservationChoicesForRow(row.localId) : null;
                 const selectedObsChoice =
@@ -947,7 +979,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                         : {}),
                                       ...(nextType === 'Other Activity'
                                         ? { timingFrom: '', timingTo: '' }
-                                        : {}),
+                                        : { durationValue: '', durationUnit: 'Minutes' as TaskDurationUnit }),
                                     };
                                   }
                                   if (
@@ -1350,26 +1382,93 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                         </div>
                       </div>
                     ) : rowIsOtherActivity ? (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Description <span className="text-red-600">*</span>{' '}
-                          <span className="text-[11px] font-normal text-slate-500">
-                            (Timing not required for Other Activity)
-                          </span>
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={row.description}
-                          onChange={(e) =>
-                            updateDraftRow(row.localId, (prev) => ({
-                              ...prev,
-                              description: e.target.value,
-                            }))
-                          }
-                          placeholder="Enter details for Other Activity..."
-                          required
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                        <div className="sm:col-span-5">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Total Duration{' '}
+                            <span className="text-[11px] font-normal text-slate-500">(Optional)</span>
+                          </label>
+                          <div className="grid grid-cols-5 gap-2">
+                            <div className="col-span-3">
+                              <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Duration
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0.01"
+                                max={row.durationUnit === 'Minutes' ? 1440 : 24}
+                                step="any"
+                                value={row.durationValue}
+                                onChange={(e) =>
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    durationValue: e.target.value,
+                                  }))
+                                }
+                                placeholder={row.durationUnit === 'Minutes' ? 'e.g. 45' : 'e.g. 1.5'}
+                                aria-label={`Task ${idx + 1} Total Duration`}
+                                className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
+                                  rowDurationValidation && !rowDurationValidation.valid
+                                    ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
+                                    : 'border-slate-300 focus:ring-teal-600/30 focus:border-teal-700'
+                                }`}
+                              />
+                            </div>
+                            <div className="col-span-2">
+                              <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Unit
+                              </span>
+                              <select
+                                value={row.durationUnit}
+                                onChange={(e) =>
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    durationUnit: e.target.value as TaskDurationUnit,
+                                  }))
+                                }
+                                aria-label={`Task ${idx + 1} Duration Unit`}
+                                className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
+                              >
+                                <option value="Minutes">Minutes</option>
+                                <option value="Hour">Hour</option>
+                              </select>
+                            </div>
+                          </div>
+                          <p
+                            className={`text-[11px] mt-1 ${
+                              rowDurationValidation
+                                ? rowDurationValidation.valid
+                                  ? 'text-emerald-700'
+                                  : 'text-red-600'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {rowDurationValidation
+                              ? rowDurationValidation.valid
+                                ? `Selected: ${rowDurationValidation.normalized}`
+                                : rowDurationValidation.error
+                              : 'Choose Minutes or Hour (max 1440 Minutes / 24 Hours)'}
+                          </p>
+                        </div>
+                        <div className="sm:col-span-7">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Description <span className="text-red-600">*</span>
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={row.description}
+                            onChange={(e) =>
+                              updateDraftRow(row.localId, (prev) => ({
+                                ...prev,
+                                description: e.target.value,
+                              }))
+                            }
+                            placeholder="Enter details for Other Activity..."
+                            required
+                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
+                          />
+                        </div>
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
@@ -1516,7 +1615,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
       )}
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
         <div className="bg-gradient-to-br from-slate-800 to-slate-900 text-white rounded-xl p-4">
           <div className="text-[11px] font-medium text-slate-300">Total Submitted</div>
           <div className="text-xl font-bold font-mono tabular-nums mt-1">{summary.totalTasks}</div>
@@ -1540,6 +1639,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         <div className="bg-gradient-to-br from-pink-600 to-rose-700 text-white rounded-xl p-4">
           <div className="text-[11px] font-medium text-pink-100">Interview</div>
           <div className="text-xl font-bold font-mono tabular-nums mt-1">{summary.interviewTasks}</div>
+        </div>
+        <div className="bg-gradient-to-br from-cyan-600 to-cyan-700 text-white rounded-xl p-4">
+          <div className="text-[11px] font-medium text-cyan-100">Mock Interview</div>
+          <div className="text-xl font-bold font-mono tabular-nums mt-1">{summary.mockInterviewTasks}</div>
         </div>
         <div className="bg-gradient-to-br from-purple-600 to-purple-700 text-white rounded-xl p-4">
           <div className="text-[11px] font-medium text-purple-100">Other Activity</div>
@@ -1784,7 +1887,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Batch Code</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Trainer Name</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Batch Type</th>
-                  <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Timing</th>
+                  <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Timing / Duration</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Description</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Remarks</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Status</th>
@@ -1803,7 +1906,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                       isAeMember ||
                       t.ae_user_id === user.id ||
                       t.ae_email.toLowerCase() === user.email.toLowerCase();
-                    const displayTiming = t.task_type === 'Other Activity' ? null : t.timing;
+                    const displayTiming = t.timing;
                     const displayTaskNum = submittedTaskNumberById.get(t.id) ?? rowIdx + 1;
                     const linkedObsTaskNum =
                       t.task_type === 'Backup Observation' && t.linked_observation_id

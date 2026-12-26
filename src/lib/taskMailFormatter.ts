@@ -208,6 +208,8 @@ function getTaskTypeInlineBadgeStyle(taskType: AeTaskType): string {
       return 'background-color:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;';
     case 'Interview':
       return 'background-color:#fdf2f8;color:#9d174d;border:1px solid #fbcfe8;';
+    case 'Mock Interview':
+      return 'background-color:#ecfeff;color:#155e75;border:1px solid #a5f3fc;';
     case 'Other Activity':
       return 'background-color:#f1f5f9;color:#334155;border:1px solid #cbd5e1;';
     default:
@@ -253,7 +255,7 @@ const EMAIL_TABLE_HEADERS = [
   'Batch Code',
   'Trainer Name',
   'Batch Type',
-  'Timing',
+  'Timing / Duration',
   'Description',
   'Remarks',
   'Status',
@@ -292,7 +294,7 @@ function buildPlainTextTable(rows: AeDailyTaskRow[]): string[] {
     t.batch_code || '—',
     t.trainer_name || '—',
     t.batch_type || '—',
-    t.task_type === 'Other Activity' ? '—' : t.timing || '—',
+    t.timing || '—',
     (t.description || '—').replace(/\s+/g, ' ').trim(),
     (t.remarks || '—').replace(/\s+/g, ' ').trim(),
     t.status || 'Pending',
@@ -328,7 +330,7 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
     { label: 'Batch Code', width: '9%', align: 'left' },
     { label: 'Trainer Name', width: '9%', align: 'left' },
     { label: 'Batch Type', width: '6%', align: 'center' },
-    { label: 'Timing', width: '10%', align: 'left' },
+    { label: 'Timing / Duration', width: '10%', align: 'left' },
     { label: 'Description', width: '9%', align: 'left' },
     { label: 'Remarks', width: '9%', align: 'left' },
     { label: 'Status', width: '6%', align: 'center' },
@@ -386,7 +388,7 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
             <td style="${tdBaseStyle}font-family:'Courier New',monospace;font-weight:700;color:#0f172a;text-align:left;">${escapeHtml(t.batch_code || '—')}</td>
             <td style="${tdBaseStyle}color:#1e293b;text-align:left;">${escapeHtml(t.trainer_name || '—')}</td>
             <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${batchBadge}</td>
-            <td style="${tdBaseStyle}font-size:10.5px;color:#334155;white-space:nowrap;text-align:left;">${escapeHtml(t.task_type === 'Other Activity' ? '—' : t.timing || '—')}</td>
+            <td style="${tdBaseStyle}font-size:10.5px;color:#334155;white-space:nowrap;text-align:left;">${escapeHtml(t.timing || '—')}</td>
             <td style="${tdBaseStyle}color:#334155;text-align:left;">${descText}</td>
             <td style="${tdBaseStyle}color:#334155;text-align:left;">${remarksText}</td>
             <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${statusBadge}</td>

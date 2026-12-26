@@ -53,6 +53,8 @@ function getTaskTypeBadgeClass(taskType: AeTaskType): string {
       return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'Interview':
       return 'bg-pink-50 text-pink-800 border-pink-200';
+    case 'Mock Interview':
+      return 'bg-cyan-50 text-cyan-800 border-cyan-200';
     case 'Other Activity':
       return 'bg-slate-100 text-slate-700 border-slate-300';
     default:
@@ -670,7 +672,7 @@ export function TaskMailModal({
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Batch Code</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Trainer Name</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-center">Batch Type</th>
-            <th className="px-2 py-2 font-bold border border-slate-300 text-left">Timing</th>
+            <th className="px-2 py-2 font-bold border border-slate-300 text-left">Timing / Duration</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Description</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Remarks</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-center">Status</th>
@@ -729,7 +731,7 @@ export function TaskMailModal({
                 )}
               </td>
               <td className="px-2 py-2 border border-slate-300 text-[10.5px] text-slate-700 whitespace-nowrap">
-                {t.task_type === 'Other Activity' ? '—' : t.timing || '—'}
+                {t.timing || '—'}
               </td>
               <td className="px-2 py-2 border border-slate-300 text-slate-700 whitespace-pre-wrap break-words">
                 {t.description || '—'}

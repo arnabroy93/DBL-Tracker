@@ -532,7 +532,7 @@ CREATE TABLE IF NOT EXISTS ae_daily_tasks (
   ae_name VARCHAR(191) NOT NULL,
   ae_email VARCHAR(191) NOT NULL,
   normalized_ae_email VARCHAR(191) NOT NULL,
-  task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Other Activity') NOT NULL,
+  task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Mock Interview', 'Other Activity') NOT NULL,
   linked_observation_id BIGINT UNSIGNED NULL,
   centre_code VARCHAR(100) NULL,
   normalized_centre_code VARCHAR(100) NULL,

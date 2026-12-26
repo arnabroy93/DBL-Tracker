@@ -160,7 +160,10 @@ export type AeTaskType =
   | 'Meeting'
   | 'Training'
   | 'Interview'
+  | 'Mock Interview'
   | 'Other Activity';
+
+export type TaskDurationUnit = 'Minutes' | 'Hour';
 
 export type TaskBatchType = 'Pilot' | 'Control' | 'Other';
 
