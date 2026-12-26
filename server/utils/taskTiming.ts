@@ -125,8 +125,7 @@ export function validateAndNormalizeTiming(raw: string): TimingValidationResult 
 
 export function validateAndNormalizeDuration(
   rawValue: unknown,
-  rawUnit: unknown,
-  rawType?: unknown
+  rawUnit: unknown
 ): TimingValidationResult {
   const valStr = rawValue !== undefined && rawValue !== null ? String(rawValue).trim() : '';
   if (!valStr) {
@@ -182,16 +181,6 @@ export function validateAndNormalizeDuration(
     };
   }
 
-  const typeStr = rawType !== undefined && rawType !== null ? String(rawType).trim().toLowerCase() : '';
-  if (typeStr !== 'approx' && typeStr !== 'actual') {
-    return {
-      valid: false,
-      normalized: '',
-      error: 'Please select whether Total Duration is Approx or Actual.',
-    };
-  }
-  const typeLabel = typeStr === 'actual' ? 'Actual' : 'Approx';
-
   const cleanNum = Number.isInteger(num) ? String(num) : String(num).replace(/\.?0+$/, '');
   const unitLabel = isMinutes
     ? num === 1
@@ -203,7 +192,7 @@ export function validateAndNormalizeDuration(
 
   return {
     valid: true,
-    normalized: `${cleanNum} ${unitLabel} (${typeLabel})`,
+    normalized: `${cleanNum} ${unitLabel}`,
   };
 }
 

@@ -164,7 +164,6 @@ export type AeTaskType =
   | 'Other Activity';
 
 export type TaskDurationUnit = 'Minutes' | 'Hour';
-export type TaskDurationType = 'Approx' | 'Actual';
 
 export type TaskBatchType = 'Pilot' | 'Control' | 'Other';
 
