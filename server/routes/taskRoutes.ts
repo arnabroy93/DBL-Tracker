@@ -640,32 +640,47 @@ function validateBaseTaskFields(
   } else if (taskType === 'Other Activity') {
     const rawDurationValue = rawItem.durationValue;
     const rawDurationUnit = rawItem.durationUnit;
+    const rawDurationType = rawItem.durationType;
     const hasStructuredDuration =
       rawDurationValue !== undefined &&
       rawDurationValue !== null &&
       String(rawDurationValue).trim() !== '';
     if (hasStructuredDuration) {
-      const durationValidation = validateAndNormalizeDuration(rawDurationValue, rawDurationUnit);
+      const durationValidation = validateAndNormalizeDuration(
+        rawDurationValue,
+        rawDurationUnit,
+        rawDurationType
+      );
       if (!durationValidation.valid) {
         return { ok: false, error: durationValidation.error || 'Invalid Total Duration.' };
       }
       timing = truncateStr(durationValidation.normalized, 120);
     } else if (rawItem.timing !== undefined && rawItem.timing !== null && String(rawItem.timing).trim() !== '') {
       const rawTimingStr = String(rawItem.timing).trim();
-      const durMatch = rawTimingStr.match(/^(\d+(?:\.\d{1,2})?)\s+(Minutes?|Hours?|Mins?|Hrs?)$/i);
+      const durMatch = rawTimingStr.match(
+        /^(\d+(?:\.\d{1,2})?)\s+(Minutes?|Hours?|Mins?|Hrs?)\s*\((Approx|Actual)\)$/i
+      );
       if (!durMatch) {
         return {
           ok: false,
-          error: 'Total Duration for Other Activity must be formatted like "45 Minutes" or "1.5 Hours".',
+          error:
+            'Total Duration for Other Activity must include Approx or Actual, e.g. "45 Minutes (Approx)" or "1.5 Hours (Actual)".',
         };
       }
-      const durationValidation = validateAndNormalizeDuration(durMatch[1], durMatch[2]);
+      const durationValidation = validateAndNormalizeDuration(
+        durMatch[1],
+        durMatch[2],
+        durMatch[3]
+      );
       if (!durationValidation.valid) {
         return { ok: false, error: durationValidation.error || 'Invalid Total Duration.' };
       }
       timing = truncateStr(durationValidation.normalized, 120);
     } else {
-      timing = null;
+      return {
+        ok: false,
+        error: 'Total Duration (with Approx or Actual) is required for Other Activity.',
+      };
     }
   } else {
     timing = null;

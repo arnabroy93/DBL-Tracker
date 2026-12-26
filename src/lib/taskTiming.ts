@@ -226,11 +226,16 @@ export function validateClockRange(from24: string, to24: string): TimingValidati
 
 export function validateAndNormalizeDuration(
   rawValue: string,
-  rawUnit: 'Minutes' | 'Hour'
+  rawUnit: 'Minutes' | 'Hour',
+  rawType: 'Approx' | 'Actual'
 ): TimingValidationResult {
   const valStr = rawValue.trim();
   if (!valStr) {
-    return { valid: true, normalized: '' };
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Total Duration is required for Other Activity.',
+    };
   }
 
   if (!/^\d+(?:\.\d{1,2})?$/.test(valStr)) {
@@ -266,6 +271,14 @@ export function validateAndNormalizeDuration(
     };
   }
 
+  if (rawType !== 'Approx' && rawType !== 'Actual') {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Please select Approx or Actual.',
+    };
+  }
+
   const cleanNum = Number.isInteger(num) ? String(num) : String(num).replace(/\.?0+$/, '');
   const unitLabel =
     rawUnit === 'Minutes'
@@ -278,7 +291,7 @@ export function validateAndNormalizeDuration(
 
   return {
     valid: true,
-    normalized: `${cleanNum} ${unitLabel}`,
+    normalized: `${cleanNum} ${unitLabel} (${rawType})`,
   };
 }
 

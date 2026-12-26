@@ -19,6 +19,7 @@ import {
   AeTaskType,
   AuthUser,
   TaskBatchType,
+  TaskDurationType,
   TaskDurationUnit,
 } from '../types/index.ts';
 import { apiFetch, downloadAuthenticatedFile } from '../lib/api.ts';
@@ -219,6 +220,7 @@ interface DraftTaskRow {
   timingTo: string;
   durationValue: string;
   durationUnit: TaskDurationUnit;
+  durationType: TaskDurationType;
   description: string;
   remarks: string;
 }
@@ -239,6 +241,7 @@ function createEmptyDraftRow(): DraftTaskRow {
     timingTo: '',
     durationValue: '',
     durationUnit: 'Minutes',
+    durationType: 'Approx',
     description: '',
     remarks: '',
   };
@@ -641,7 +644,12 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
       }
 
       let durationPayload:
-        | { durationValue: string; durationUnit: TaskDurationUnit; timing: string }
+        | {
+            durationValue: string;
+            durationUnit: TaskDurationUnit;
+            durationType: TaskDurationType;
+            timing: string;
+          }
         | undefined;
 
       if (row.taskType !== 'Other Activity') {
@@ -653,15 +661,20 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           return;
         }
         normalizedTiming = timingCheck.normalized;
-      } else if (row.durationValue.trim()) {
-        const durationCheck = validateAndNormalizeDuration(row.durationValue, row.durationUnit);
+      } else {
+        const durationCheck = validateAndNormalizeDuration(
+          row.durationValue,
+          row.durationUnit,
+          row.durationType
+        );
         if (!durationCheck.valid) {
-          setFormError(`${prefix}${durationCheck.error || 'Invalid Total Duration.'}`);
+          setFormError(`${prefix}${durationCheck.error || 'Please enter a valid Total Duration.'}`);
           return;
         }
         durationPayload = {
           durationValue: row.durationValue.trim(),
           durationUnit: row.durationUnit,
+          durationType: row.durationType,
           timing: durationCheck.normalized,
         };
       }
@@ -921,7 +934,11 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                     : null;
                 const rowDurationValidation =
                   rowIsOtherActivity && row.durationValue.trim()
-                    ? validateAndNormalizeDuration(row.durationValue, row.durationUnit)
+                    ? validateAndNormalizeDuration(
+                        row.durationValue,
+                        row.durationUnit,
+                        row.durationType
+                      )
                     : null;
 
                 const obsChoices = rowIsBackup ? getObservationChoicesForRow(row.localId) : null;
@@ -979,7 +996,11 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                         : {}),
                                       ...(nextType === 'Other Activity'
                                         ? { timingFrom: '', timingTo: '' }
-                                        : { durationValue: '', durationUnit: 'Minutes' as TaskDurationUnit }),
+                                        : {
+                                            durationValue: '',
+                                            durationUnit: 'Minutes' as TaskDurationUnit,
+                                            durationType: 'Approx' as TaskDurationType,
+                                          }),
                                     };
                                   }
                                   if (
@@ -1383,13 +1404,12 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                       </div>
                     ) : rowIsOtherActivity ? (
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                        <div className="sm:col-span-5">
+                        <div className="sm:col-span-6">
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Total Duration{' '}
-                            <span className="text-[11px] font-normal text-slate-500">(Optional)</span>
+                            Total Duration <span className="text-red-600">*</span>
                           </label>
-                          <div className="grid grid-cols-5 gap-2">
-                            <div className="col-span-3">
+                          <div className="grid grid-cols-12 gap-2">
+                            <div className="col-span-5">
                               <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
                                 Duration
                               </span>
@@ -1407,6 +1427,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   }))
                                 }
                                 placeholder={row.durationUnit === 'Minutes' ? 'e.g. 45' : 'e.g. 1.5'}
+                                required
                                 aria-label={`Task ${idx + 1} Total Duration`}
                                 className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
                                   rowDurationValidation && !rowDurationValidation.valid
@@ -1415,7 +1436,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                 }`}
                               />
                             </div>
-                            <div className="col-span-2">
+                            <div className="col-span-4">
                               <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
                                 Unit
                               </span>
@@ -1427,11 +1448,32 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                     durationUnit: e.target.value as TaskDurationUnit,
                                   }))
                                 }
+                                required
                                 aria-label={`Task ${idx + 1} Duration Unit`}
                                 className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
                               >
                                 <option value="Minutes">Minutes</option>
                                 <option value="Hour">Hour</option>
+                              </select>
+                            </div>
+                            <div className="col-span-3">
+                              <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                Type
+                              </span>
+                              <select
+                                value={row.durationType}
+                                onChange={(e) =>
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    durationType: e.target.value as TaskDurationType,
+                                  }))
+                                }
+                                required
+                                aria-label={`Task ${idx + 1} Duration Type`}
+                                className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
+                              >
+                                <option value="Approx">Approx</option>
+                                <option value="Actual">Actual</option>
                               </select>
                             </div>
                           </div>
@@ -1448,10 +1490,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                               ? rowDurationValidation.valid
                                 ? `Selected: ${rowDurationValidation.normalized}`
                                 : rowDurationValidation.error
-                              : 'Choose Minutes or Hour (max 1440 Minutes / 24 Hours)'}
+                              : 'Required · Minutes or Hour, Approx or Actual'}
                           </p>
                         </div>
-                        <div className="sm:col-span-7">
+                        <div className="sm:col-span-6">
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                             Description <span className="text-red-600">*</span>
                           </label>
