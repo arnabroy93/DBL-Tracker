@@ -990,8 +990,8 @@ export function TrainerReportPage({
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-teal-900">
                     {totals.pilotObservations}
                   </td>
-                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-600 border-r border-slate-200">
-                    {totals.pilotTrainers} Pilot
+                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-400 border-r border-slate-200">
+                    —
                   </td>
                   <td className="px-2 py-2.5 text-slate-400">—</td>
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
@@ -1003,8 +1003,8 @@ export function TrainerReportPage({
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
                     {totals.controlObservations}
                   </td>
-                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-600 border-r border-slate-200">
-                    {totals.controlTrainers} Control
+                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-400 border-r border-slate-200">
+                    —
                   </td>
                   <td className="px-2 py-2.5 text-slate-400">—</td>
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
@@ -1016,8 +1016,8 @@ export function TrainerReportPage({
                   <td className="px-1.5 py-2.5 text-right font-mono tabular-nums text-slate-900">
                     {totals.otherObservations}
                   </td>
-                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-600">
-                    {totals.otherTrainers} Other
+                  <td className="px-2 py-2.5 text-[11px] font-medium text-slate-400">
+                    —
                   </td>
                 </tr>
               </tfoot>
