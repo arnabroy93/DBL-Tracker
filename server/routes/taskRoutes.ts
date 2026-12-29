@@ -43,6 +43,8 @@ export const TASK_STATUSES = [
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+export const NO_BACKUP_SESSION_LABEL = 'No Session Found Against Scheduled Time';
+
 function normalizeTaskStatus(raw: unknown): TaskStatus {
   const s = cleanString(raw);
   if (s === 'Rescheduled') return 'Rescheduled By Trainer';
@@ -168,9 +170,9 @@ function buildTasksWhere(
   if (search) {
     const pat = `%${search}%`;
     clauses.push(
-      '(t.ae_name LIKE ? OR t.ae_email LIKE ? OR t.centre_code LIKE ? OR t.batch_code LIKE ? OR t.trainer_name LIKE ? OR t.timing LIKE ? OR t.description LIKE ? OR t.remarks LIKE ?)'
+      '(t.ae_name LIKE ? OR t.ae_email LIKE ? OR t.centre_code LIKE ? OR t.batch_code LIKE ? OR t.trainer_name LIKE ? OR t.timing LIKE ? OR t.description LIKE ? OR t.remarks LIKE ? OR t.backup_status LIKE ?)'
     );
-    params.push(pat, pat, pat, pat, pat, pat, pat, pat);
+    params.push(pat, pat, pat, pat, pat, pat, pat, pat, pat);
   }
 
   return { whereSql: clauses.join(' AND '), params };
@@ -196,6 +198,7 @@ async function fetchTaskRows(
        t.normalized_ae_email,
        t.task_type,
        t.linked_observation_id,
+       t.backup_status,
        obs.centre_code AS linked_obs_centre_code,
        obs.batch_code AS linked_obs_batch_code,
        obs.trainer_name AS linked_obs_trainer_name,
@@ -252,6 +255,7 @@ async function fetchTaskRows(
       task_type: taskType,
       linked_observation_id: linkedObsId,
       linked_observation_label: linkedObsLabel,
+      backup_status: r.backup_status ? String(r.backup_status) : null,
       centre_code: r.centre_code ? String(r.centre_code) : null,
       batch_code: r.batch_code ? String(r.batch_code) : null,
       trainer_name: r.trainer_name ? String(r.trainer_name) : null,
@@ -621,7 +625,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'AE Name', key: 'ae_name', width: 26 },
       { header: 'AE Email', key: 'ae_email', width: 30 },
       { header: 'Task Type', key: 'task_type', width: 22 },
-      { header: 'Linked Observation', key: 'linked_observation_label', width: 34 },
+      { header: 'Linked Observation', key: 'linked_observation_label', width: 42 },
       { header: 'Center Code', key: 'centre_code', width: 16 },
       { header: 'Batch Code', key: 'batch_code', width: 20 },
       { header: 'Trainer Name', key: 'trainer_name', width: 26 },
@@ -634,9 +638,15 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'Submitted At', key: 'created_at', width: 20 },
     ];
     for (const t of tasks) {
+      const linkedExportLabel =
+        t.task_type === 'Backup Observation'
+          ? t.linked_observation_label || ''
+          : t.task_type === 'Observation' && t.backup_status
+            ? t.backup_status
+            : '';
       sheet.addRow({
         ...t,
-        linked_observation_label: t.linked_observation_label || '',
+        linked_observation_label: linkedExportLabel,
         centre_code: t.centre_code || '',
         batch_code: t.batch_code || '',
         trainer_name: t.trainer_name || '',
@@ -683,6 +693,7 @@ interface ValidatedTaskInsertItem {
   taskType: TaskType;
   linkedObservationId: number | null;
   linkedDraftIndex: number | null;
+  backupStatus: string | null;
   centreCode: string | null;
   normCentreCode: string | null;
   batchCode: string | null;
@@ -815,6 +826,11 @@ function validateBaseTaskFields(
     };
   }
   const taskStatus: TaskStatus = rawStatus ? normalizeTaskStatus(rawStatus) : 'Pending';
+  const rawBackupStatus = cleanString(rawItem.backupStatus);
+  const backupStatus =
+    taskType === 'Observation' && rawBackupStatus === NO_BACKUP_SESSION_LABEL
+      ? NO_BACKUP_SESSION_LABEL
+      : null;
 
   return {
     ok: true,
@@ -823,6 +839,7 @@ function validateBaseTaskFields(
       taskType: taskType as TaskType,
       linkedObservationId: null,
       linkedDraftIndex: null,
+      backupStatus,
       centreCode,
       normCentreCode,
       batchCode,
@@ -964,6 +981,12 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           });
           return;
         }
+        if (targetObs.backupStatus === NO_BACKUP_SESSION_LABEL) {
+          res.status(400).json({
+            error: `${prefix}Cannot link a Backup Observation to an Observation marked "${NO_BACKUP_SESSION_LABEL}".`,
+          });
+          return;
+        }
         baseCheck.value.linkedDraftIndex = rawLinkedDraftIdx;
       } else if (rawLinkedObsId !== null) {
         if (!Number.isInteger(rawLinkedObsId) || rawLinkedObsId <= 0) {
@@ -1054,10 +1077,10 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         if (item.taskType === 'Backup Observation') continue;
         const [insertRes] = await conn.query<mysql.ResultSetHeader>(
           `INSERT INTO ae_daily_tasks
-           (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id,
+           (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id, backup_status,
             centre_code, normalized_centre_code, batch_code, normalized_batch_code,
             trainer_name, batch_type, timing, description, remarks, status, is_late_entry, late_by_minutes, late_acknowledged_at, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${serverIsLate ? 'NOW()' : 'NULL'}, 1)`,
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${serverIsLate ? 'NOW()' : 'NULL'}, 1)`,
           [
             taskDate,
             req.user.id,
@@ -1065,6 +1088,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             truncateStr(aeEmail, 191),
             truncateStr(normalizedAeEmail, 191),
             item.taskType,
+            item.backupStatus,
             item.centreCode,
             item.normCentreCode,
             item.batchCode,
@@ -1147,6 +1171,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
          t.ae_email,
          t.task_type,
          t.linked_observation_id,
+         t.backup_status,
          obs.centre_code AS linked_obs_centre_code,
          obs.batch_code AS linked_obs_batch_code,
          obs.trainer_name AS linked_obs_trainer_name,
@@ -1192,6 +1217,7 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           r.linked_observation_id && linkedObsParts.length > 0
             ? linkedObsParts.join(' · ')
             : null,
+        backup_status: r.backup_status ? String(r.backup_status) : null,
         centre_code: r.centre_code ? String(r.centre_code) : null,
         batch_code: r.batch_code ? String(r.batch_code) : null,
         trainer_name: r.trainer_name ? String(r.trainer_name) : null,

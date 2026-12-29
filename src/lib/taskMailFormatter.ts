@@ -291,7 +291,11 @@ function buildPlainTextTable(rows: AeDailyTaskRow[]): string[] {
     t.task_date,
     t.ae_name || '—',
     t.task_type,
-    t.task_type === 'Backup Observation' ? t.linked_observation_label || '—' : '—',
+    t.task_type === 'Backup Observation'
+      ? t.linked_observation_label || '—'
+      : t.task_type === 'Observation' && t.backup_status
+        ? t.backup_status
+        : '—',
     t.centre_code || '—',
     t.batch_code || '—',
     t.trainer_name || '—',
@@ -381,7 +385,9 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
           const linkedObsCell =
             t.task_type === 'Backup Observation' && t.linked_observation_label
               ? `<span style="color:#3730a3;font-weight:600;">${escapeHtml(t.linked_observation_label)}</span>`
-              : `<span style="color:#94a3b8;">&mdash;</span>`;
+              : t.task_type === 'Observation' && t.backup_status
+                ? `<span style="${badgeBase}background-color:#fffbeb;color:#92400e;border:1px solid #fde68a;">${escapeHtml(t.backup_status)}</span>`
+                : `<span style="color:#94a3b8;">&mdash;</span>`;
 
           const entryTypeLabel = formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes);
           const entryTypeStyle = t.is_late_entry

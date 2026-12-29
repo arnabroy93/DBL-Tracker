@@ -326,6 +326,11 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'ae_daily_tasks'
               AND COLUMN_NAME = 'late_by_minutes') AS has_task_late_by_minutes_col,
            (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'backup_status') AS has_task_backup_status_col,
+           (SELECT COUNT(*)
             FROM users
             WHERE (
               LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
@@ -347,6 +352,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       const hasTaskRemarksCol = Number(checkRows[0]?.has_task_remarks_col || 0);
       const hasTaskLateEntryCol = Number(checkRows[0]?.has_task_late_entry_col || 0);
       const hasTaskLateByMinutesCol = Number(checkRows[0]?.has_task_late_by_minutes_col || 0);
+      const hasTaskBackupStatusCol = Number(checkRows[0]?.has_task_backup_status_col || 0);
       const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
       if (
         tableCount >= REQUIRED_SCHEMA_TABLES.length &&
@@ -357,7 +363,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         hasInterviewTaskType >= 1 &&
         hasTaskRemarksCol >= 1 &&
         hasTaskLateEntryCol >= 1 &&
-        hasTaskLateByMinutesCol >= 1
+        hasTaskLateByMinutesCol >= 1 &&
+        hasTaskBackupStatusCol >= 1
       ) {
         if (pendingAdminNameFixes > 0) {
           await applyAdminNameMigration(pool);
@@ -481,6 +488,21 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
           `ALTER TABLE ae_daily_tasks
            ADD COLUMN linked_observation_id BIGINT UNSIGNED NULL AFTER task_type,
            ADD KEY idx_ae_tasks_linked_obs (linked_observation_id)`
+        );
+      }
+
+      // Ensure existing ae_daily_tasks table has backup_status column
+      const [backupStatusRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'backup_status'`
+      );
+      if (Number(backupStatusRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           ADD COLUMN backup_status VARCHAR(100) NULL DEFAULT NULL AFTER linked_observation_id`
         );
       }
 

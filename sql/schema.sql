@@ -534,6 +534,7 @@ CREATE TABLE IF NOT EXISTS ae_daily_tasks (
   normalized_ae_email VARCHAR(191) NOT NULL,
   task_type ENUM('Observation', 'Backup Observation', 'Meeting', 'Training', 'Interview', 'Mock Interview', 'Other Activity') NOT NULL,
   linked_observation_id BIGINT UNSIGNED NULL,
+  backup_status VARCHAR(100) NULL DEFAULT NULL,
   centre_code VARCHAR(100) NULL,
   normalized_centre_code VARCHAR(100) NULL,
   batch_code VARCHAR(150) NULL,

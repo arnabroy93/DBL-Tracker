@@ -184,6 +184,7 @@ export interface AeDailyTaskRow {
   task_type: AeTaskType;
   linked_observation_id?: number | null;
   linked_observation_label?: string | null;
+  backup_status?: string | null;
   centre_code: string | null;
   batch_code: string | null;
   trainer_name: string | null;

@@ -45,6 +45,17 @@ const TASK_TYPE_OPTIONS: AeTaskType[] = [
   'Other Activity',
 ];
 
+const CREATE_TASK_TYPE_OPTIONS: AeTaskType[] = [
+  'Observation',
+  'Meeting',
+  'Training',
+  'Interview',
+  'Mock Interview',
+  'Other Activity',
+];
+
+const NO_BACKUP_SESSION_LABEL = 'No Session Found Against Scheduled Time';
+
 const BATCH_TYPE_OPTIONS: TaskBatchType[] = ['Pilot', 'Control', 'Other'];
 const NON_INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [
   'Pending',
@@ -211,6 +222,8 @@ function getBatchTypeBadgeClass(batchType: TaskBatchType | null): string {
   return 'bg-slate-50 text-slate-500 border-slate-200';
 }
 
+type ObservationBackupChoice = '' | 'ADD' | 'NO_SESSION';
+
 interface DraftTaskRow {
   localId: string;
   taskType: AeTaskType;
@@ -226,6 +239,15 @@ interface DraftTaskRow {
   durationUnit: TaskDurationUnit;
   description: string;
   remarks: string;
+  backupChoice: ObservationBackupChoice;
+  backupTaskStatus: AeTaskStatus;
+  backupCentreCode: string;
+  backupBatchCode: string;
+  backupTrainerName: string;
+  backupBatchType: TaskBatchType;
+  backupTimingFrom: string;
+  backupTimingTo: string;
+  backupRemarks: string;
 }
 
 let draftRowCounter = 1;
@@ -246,6 +268,15 @@ function createEmptyDraftRow(): DraftTaskRow {
     durationUnit: 'Minutes',
     description: '',
     remarks: '',
+    backupChoice: '',
+    backupTaskStatus: 'Pending',
+    backupCentreCode: '',
+    backupBatchCode: '',
+    backupTrainerName: '',
+    backupBatchType: 'Pilot',
+    backupTimingFrom: '',
+    backupTimingTo: '',
+    backupRemarks: '',
   };
 }
 
@@ -639,6 +670,59 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     });
   };
 
+  const handleRowBackupCentreChange = (localId: string, nextCentre: string) => {
+    const normNext = nextCentre.trim().toUpperCase();
+    updateDraftRow(localId, (row) => {
+      if (!normNext) {
+        return {
+          ...row,
+          backupCentreCode: nextCentre,
+          backupBatchCode: '',
+          backupTrainerName: '',
+          backupBatchType: 'Pilot',
+        };
+      }
+      const validBatch = options.batches.some(
+        (b) =>
+          (b.centreCode || '').trim().toUpperCase() === normNext &&
+          b.batchCode.trim().toUpperCase() === row.backupBatchCode.trim().toUpperCase()
+      );
+      const validTrainer = (options.trainersByCentre[normNext] || []).some(
+        (tr) => tr.trim().toLowerCase() === row.backupTrainerName.trim().toLowerCase()
+      );
+      return {
+        ...row,
+        backupCentreCode: nextCentre,
+        backupBatchCode: validBatch ? row.backupBatchCode : '',
+        backupBatchType: validBatch ? row.backupBatchType : 'Pilot',
+        backupTrainerName: validTrainer ? row.backupTrainerName : '',
+      };
+    });
+  };
+
+  const handleRowBackupBatchChange = (localId: string, nextBatch: string) => {
+    const norm = nextBatch.trim().toUpperCase();
+    updateDraftRow(localId, (row) => {
+      const rowNormCentre = row.backupCentreCode.trim().toUpperCase();
+      const matched = norm
+        ? options.batches.find(
+            (b) =>
+              b.batchCode.trim().toUpperCase() === norm &&
+              (!rowNormCentre || (b.centreCode || '').trim().toUpperCase() === rowNormCentre)
+          ) || options.batches.find((b) => b.batchCode.trim().toUpperCase() === norm)
+        : undefined;
+      return {
+        ...row,
+        backupBatchCode: nextBatch,
+        backupCentreCode:
+          !row.backupCentreCode.trim() && matched?.centreCode
+            ? matched.centreCode
+            : row.backupCentreCode,
+        backupBatchType: matched ? matched.batchType : row.backupBatchType,
+      };
+    });
+  };
+
   const submitPreparedTasks = async (
     preparedTasks: Array<Record<string, unknown>>,
     acknowledgedOverride = false
@@ -811,11 +895,23 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         }
       }
 
+      const obsPreparedIndex = preparedTasks.length;
+      const isNoSessionBackup =
+        row.taskType === 'Observation' && row.backupChoice === 'NO_SESSION';
+
+      if (row.taskType === 'Observation' && row.backupChoice === '') {
+        setFormError(
+          `${prefix}Please select either "Add Backup Observation" or "${NO_BACKUP_SESSION_LABEL}".`
+        );
+        return;
+      }
+
       preparedTasks.push({
         taskType: row.taskType,
         status: row.taskStatus,
         ...(linkedObservationId !== undefined ? { linkedObservationId } : {}),
         ...(linkedDraftIndex !== undefined ? { linkedDraftIndex } : {}),
+        ...(isNoSessionBackup ? { backupStatus: NO_BACKUP_SESSION_LABEL } : {}),
         ...(normalizedTiming ? { timing: normalizedTiming } : {}),
         ...(durationPayload ? durationPayload : {}),
         ...(row.remarks.trim() ? { remarks: row.remarks.trim() } : {}),
@@ -830,6 +926,41 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               description: row.description.trim(),
             }),
       });
+
+      if (row.taskType === 'Observation' && row.backupChoice === 'ADD') {
+        const backupPrefix = `${prefix}Backup Observation — `;
+        const backupTimingCheck = validateClockRange(row.backupTimingFrom, row.backupTimingTo);
+        if (!backupTimingCheck.valid) {
+          setFormError(
+            `${backupPrefix}${backupTimingCheck.error || `Please select valid From and To times within ${WORKING_HOURS_LABEL}.`}`
+          );
+          return;
+        }
+        if (!row.backupCentreCode.trim()) {
+          setFormError(`${backupPrefix}Please select Center Code.`);
+          return;
+        }
+        if (!row.backupBatchCode.trim()) {
+          setFormError(`${backupPrefix}Please select or enter Batch Code.`);
+          return;
+        }
+        if (!row.backupTrainerName.trim()) {
+          setFormError(`${backupPrefix}Please select or enter Trainer Name.`);
+          return;
+        }
+
+        preparedTasks.push({
+          taskType: 'Backup Observation',
+          status: row.backupTaskStatus,
+          linkedDraftIndex: obsPreparedIndex,
+          centreCode: row.backupCentreCode.trim(),
+          batchCode: row.backupBatchCode.trim(),
+          trainerName: row.backupTrainerName.trim(),
+          batchType: row.backupBatchType,
+          timing: backupTimingCheck.normalized,
+          ...(row.backupRemarks.trim() ? { remarks: row.backupRemarks.trim() } : {}),
+        });
+      }
     }
 
     await submitPreparedTasks(preparedTasks);
@@ -1116,6 +1247,19 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                       ...(nextType !== 'Backup Observation'
                                         ? { linkedObservationRef: '' }
                                         : {}),
+                                      ...(nextType !== 'Observation'
+                                        ? {
+                                            backupChoice: '' as ObservationBackupChoice,
+                                            backupTaskStatus: 'Pending' as AeTaskStatus,
+                                            backupCentreCode: '',
+                                            backupBatchCode: '',
+                                            backupTrainerName: '',
+                                            backupBatchType: 'Pilot' as TaskBatchType,
+                                            backupTimingFrom: '',
+                                            backupTimingTo: '',
+                                            backupRemarks: '',
+                                          }
+                                        : {}),
                                       ...(nextType === 'Other Activity'
                                         ? { timingFrom: '', timingTo: '' }
                                         : {
@@ -1136,7 +1280,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                             }}
                             className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
                           >
-                            {TASK_TYPE_OPTIONS.map((opt) => (
+                            {CREATE_TASK_TYPE_OPTIONS.map((opt) => (
                               <option key={opt} value={opt}>
                                 {opt}
                               </option>
@@ -1726,6 +1870,401 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                         className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-700"
                       />
                     </div>
+
+                    {row.taskType === 'Observation' && (() => {
+                      const normBackupCentre = row.backupCentreCode.trim().toUpperCase();
+                      const backupBatches = normBackupCentre
+                        ? options.batches.filter(
+                            (b) => (b.centreCode || '').trim().toUpperCase() === normBackupCentre
+                          )
+                        : [];
+                      const backupTrainers = normBackupCentre
+                        ? options.trainersByCentre[normBackupCentre] || []
+                        : [];
+                      const backupTimingValidation =
+                        row.backupChoice === 'ADD' &&
+                        (row.backupTimingFrom.trim() || row.backupTimingTo.trim())
+                          ? validateClockRange(row.backupTimingFrom, row.backupTimingTo)
+                          : null;
+
+                      return (
+                        <div className="bg-indigo-50/50 border border-indigo-200 rounded-xl p-3.5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                              <Link2 className="w-3.5 h-3.5 text-indigo-700" />
+                              <span>
+                                Backup Observation <span className="text-red-600">*</span>
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-indigo-700">
+                              Add a Backup Observation or choose &ldquo;{NO_BACKUP_SESSION_LABEL}&rdquo;
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <label
+                              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                row.backupChoice === 'ADD'
+                                  ? 'bg-indigo-100/80 border-indigo-500 text-indigo-950'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-indigo-50/60'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`backup-choice-${row.localId}`}
+                                checked={row.backupChoice === 'ADD'}
+                                onChange={() => {
+                                  setFormError(null);
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    backupChoice: 'ADD',
+                                  }));
+                                }}
+                                className="accent-indigo-700"
+                              />
+                              <span>Add Backup Observation</span>
+                            </label>
+
+                            <label
+                              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                row.backupChoice === 'NO_SESSION'
+                                  ? 'bg-amber-50 border-amber-500 text-amber-900'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-amber-50/50'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`backup-choice-${row.localId}`}
+                                checked={row.backupChoice === 'NO_SESSION'}
+                                onChange={() => {
+                                  setFormError(null);
+                                  updateDraftRow(row.localId, (prev) => ({
+                                    ...prev,
+                                    backupChoice: 'NO_SESSION',
+                                  }));
+                                }}
+                                className="accent-amber-600"
+                              />
+                              <span>{NO_BACKUP_SESSION_LABEL}</span>
+                            </label>
+                          </div>
+
+                          {row.backupChoice === 'NO_SESSION' && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-900 font-medium">
+                              Recorded with this Observation as: <span className="font-bold">{NO_BACKUP_SESSION_LABEL}</span>
+                            </div>
+                          )}
+
+                          {row.backupChoice === 'ADD' && (
+                            <div className="bg-white border border-indigo-200 rounded-lg p-3.5 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-700 text-white text-[11px] font-bold">
+                                  Backup Observation for Task #{rowDisplayNum}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  <label className="text-xs font-semibold text-slate-700">
+                                    Status <span className="text-red-600">*</span>
+                                  </label>
+                                  <select
+                                    value={row.backupTaskStatus}
+                                    onChange={(e) =>
+                                      updateDraftRow(row.localId, (prev) => ({
+                                        ...prev,
+                                        backupTaskStatus: e.target.value as AeTaskStatus,
+                                      }))
+                                    }
+                                    aria-label={`Task ${idx + 1} Backup Observation Status`}
+                                    className={`px-2.5 py-1.5 text-xs border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700 ${
+                                      row.backupTaskStatus === 'Done the planned'
+                                        ? 'bg-green-800 text-white border-green-900'
+                                        : 'bg-white text-slate-900 border-slate-300'
+                                    }`}
+                                  >
+                                    {BACKUP_OBSERVATION_TASK_STATUS_OPTIONS.map((st) => (
+                                      <option
+                                        key={st}
+                                        value={st}
+                                        className={
+                                          st === 'Done the planned'
+                                            ? 'bg-green-800 text-white font-semibold'
+                                            : 'bg-white text-slate-900'
+                                        }
+                                      >
+                                        {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Center Code <span className="text-red-600">*</span>
+                                  </label>
+                                  {options.centres.length > 0 ? (
+                                    <select
+                                      value={row.backupCentreCode}
+                                      onChange={(e) =>
+                                        handleRowBackupCentreChange(row.localId, e.target.value)
+                                      }
+                                      required
+                                      aria-label={`Task ${idx + 1} Backup Center Code`}
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    >
+                                      <option value="">Select Center Code</option>
+                                      {options.centres.map((c) => (
+                                        <option key={c} value={c}>
+                                          {c}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={row.backupCentreCode}
+                                      onChange={(e) =>
+                                        handleRowBackupCentreChange(row.localId, e.target.value)
+                                      }
+                                      placeholder="e.g. WB01"
+                                      required
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    />
+                                  )}
+                                </div>
+
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Batch Code <span className="text-red-600">*</span>
+                                  </label>
+                                  {options.centres.length > 0 && !normBackupCentre ? (
+                                    <select
+                                      value=""
+                                      disabled
+                                      aria-label={`Task ${idx + 1} Backup Batch Code`}
+                                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
+                                    >
+                                      <option value="">Select Center Code first</option>
+                                    </select>
+                                  ) : options.centres.length > 0 && backupBatches.length > 0 ? (
+                                    <select
+                                      value={row.backupBatchCode}
+                                      onChange={(e) =>
+                                        handleRowBackupBatchChange(row.localId, e.target.value)
+                                      }
+                                      required
+                                      aria-label={`Task ${idx + 1} Backup Batch Code`}
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    >
+                                      <option value="">Select Batch Code ({backupBatches.length})</option>
+                                      {backupBatches.map((b) => (
+                                        <option
+                                          key={`${b.centreCode || ''}-${b.batchCode}`}
+                                          value={b.batchCode}
+                                        >
+                                          {b.batchCode} ({b.batchType})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={row.backupBatchCode}
+                                      onChange={(e) =>
+                                        handleRowBackupBatchChange(row.localId, e.target.value)
+                                      }
+                                      placeholder={
+                                        normBackupCentre
+                                          ? 'No mapped batch — enter manually'
+                                          : 'e.g. B-2026-001'
+                                      }
+                                      required
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    />
+                                  )}
+                                </div>
+
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Trainer Name <span className="text-red-600">*</span>
+                                  </label>
+                                  {options.centres.length > 0 && !normBackupCentre ? (
+                                    <select
+                                      value=""
+                                      disabled
+                                      aria-label={`Task ${idx + 1} Backup Trainer Name`}
+                                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
+                                    >
+                                      <option value="">Select Center Code first</option>
+                                    </select>
+                                  ) : options.centres.length > 0 && backupTrainers.length > 0 ? (
+                                    <select
+                                      value={row.backupTrainerName}
+                                      onChange={(e) =>
+                                        updateDraftRow(row.localId, (prev) => ({
+                                          ...prev,
+                                          backupTrainerName: e.target.value,
+                                        }))
+                                      }
+                                      required
+                                      aria-label={`Task ${idx + 1} Backup Trainer Name`}
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    >
+                                      <option value="">
+                                        Select Trainer Name ({backupTrainers.length})
+                                      </option>
+                                      {backupTrainers.map((tr) => (
+                                        <option key={tr} value={tr}>
+                                          {tr}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={row.backupTrainerName}
+                                      onChange={(e) =>
+                                        updateDraftRow(row.localId, (prev) => ({
+                                          ...prev,
+                                          backupTrainerName: e.target.value,
+                                        }))
+                                      }
+                                      placeholder={
+                                        normBackupCentre
+                                          ? 'No mapped trainer — enter manually'
+                                          : 'Enter Trainer Name'
+                                      }
+                                      required
+                                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                    />
+                                  )}
+                                </div>
+
+                                <div>
+                                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Batch Type <span className="text-red-600">*</span>
+                                  </label>
+                                  <select
+                                    value={row.backupBatchType}
+                                    onChange={(e) =>
+                                      updateDraftRow(row.localId, (prev) => ({
+                                        ...prev,
+                                        backupBatchType: e.target.value as TaskBatchType,
+                                      }))
+                                    }
+                                    required
+                                    aria-label={`Task ${idx + 1} Backup Batch Type`}
+                                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                  >
+                                    {BATCH_TYPE_OPTIONS.map((bt) => (
+                                      <option key={bt} value={bt}>
+                                        {bt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="sm:col-span-2 lg:col-span-2">
+                                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                    Timing (From &amp; To) <span className="text-red-600">*</span>
+                                  </label>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                      <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                        From
+                                      </span>
+                                      <input
+                                        type="time"
+                                        value={row.backupTimingFrom}
+                                        min="06:00"
+                                        max="21:00"
+                                        onChange={(e) =>
+                                          updateDraftRow(row.localId, (prev) => ({
+                                            ...prev,
+                                            backupTimingFrom: e.target.value,
+                                          }))
+                                        }
+                                        required
+                                        aria-label={`Task ${idx + 1} Backup Timing From`}
+                                        className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
+                                          backupTimingValidation &&
+                                          !backupTimingValidation.valid &&
+                                          row.backupTimingFrom
+                                            ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
+                                            : 'border-slate-300 focus:ring-indigo-600/30 focus:border-indigo-700'
+                                        }`}
+                                      />
+                                    </div>
+                                    <div>
+                                      <span className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                                        To
+                                      </span>
+                                      <input
+                                        type="time"
+                                        value={row.backupTimingTo}
+                                        min={row.backupTimingFrom || '06:00'}
+                                        max="21:00"
+                                        onChange={(e) =>
+                                          updateDraftRow(row.localId, (prev) => ({
+                                            ...prev,
+                                            backupTimingTo: e.target.value,
+                                          }))
+                                        }
+                                        required
+                                        aria-label={`Task ${idx + 1} Backup Timing To`}
+                                        className={`w-full px-2.5 py-2 text-xs border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 ${
+                                          backupTimingValidation &&
+                                          !backupTimingValidation.valid &&
+                                          row.backupTimingTo
+                                            ? 'border-red-400 focus:ring-red-500/20 focus:border-red-600'
+                                            : 'border-slate-300 focus:ring-indigo-600/30 focus:border-indigo-700'
+                                        }`}
+                                      />
+                                    </div>
+                                  </div>
+                                  <p
+                                    className={`text-[11px] mt-1 ${
+                                      backupTimingValidation
+                                        ? backupTimingValidation.valid
+                                          ? 'text-emerald-700'
+                                          : 'text-red-600'
+                                        : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {backupTimingValidation
+                                      ? backupTimingValidation.valid
+                                        ? `Selected: ${backupTimingValidation.normalized}`
+                                        : backupTimingValidation.error
+                                      : `Working hours: ${WORKING_HOURS_LABEL}`}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                  Backup Remarks{' '}
+                                  <span className="text-[11px] font-normal text-slate-500">
+                                    (Optional)
+                                  </span>
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={row.backupRemarks}
+                                  onChange={(e) =>
+                                    updateDraftRow(row.localId, (prev) => ({
+                                      ...prev,
+                                      backupRemarks: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Enter remarks for Backup Observation..."
+                                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/30 focus:border-indigo-700"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -2131,6 +2670,10 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                                   ? `Task #${linkedObsTaskNum} · ${t.linked_observation_label}`
                                   : t.linked_observation_label}
                               </span>
+                            </span>
+                          ) : t.task_type === 'Observation' && t.backup_status ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold bg-amber-50 text-amber-800 border-amber-200">
+                              {t.backup_status}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>

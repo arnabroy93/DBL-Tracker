@@ -706,6 +706,10 @@ export function TaskMailModal({
                   <span className="font-semibold text-indigo-800">
                     {t.linked_observation_label}
                   </span>
+                ) : t.task_type === 'Observation' && t.backup_status ? (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[10.5px] font-semibold bg-amber-50 text-amber-800 border-amber-200">
+                    {t.backup_status}
+                  </span>
                 ) : (
                   <span className="text-slate-400">—</span>
                 )}
