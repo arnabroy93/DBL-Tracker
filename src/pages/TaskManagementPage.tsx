@@ -12,6 +12,7 @@ import {
   Link2,
   AlertCircle,
   Pencil,
+  Clock,
 } from 'lucide-react';
 import {
   AeDailyTaskRow,
@@ -24,6 +25,10 @@ import {
 import { apiFetch, downloadAuthenticatedFile } from '../lib/api.ts';
 import { formatDisplayDate, parseTimingRange } from '../lib/taskMailFormatter.ts';
 import {
+  formatEntryTypeLabel,
+  formatLateByDuration,
+  isLateEntryTime,
+  LATE_ENTRY_MESSAGE,
   validateAndNormalizeDuration,
   validateClockRange,
   WORKING_HOURS_LABEL,
@@ -297,6 +302,17 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
   const [mailModalOpen, setMailModalOpen] = useState(false);
   const [notMentionedOpen, setNotMentionedOpen] = useState(false);
 
+  // Late entry (10:36 A.M. – 04:59 P.M. IST) acknowledgement gate
+  const [isLateEntry, setIsLateEntry] = useState(false);
+  const [hasOnTimeEntryToday, setHasOnTimeEntryToday] = useState(false);
+  const [lateAcknowledged, setLateAcknowledged] = useState(false);
+  const [showLateModal, setShowLateModal] = useState(false);
+  const [lateCheckboxChecked, setLateCheckboxChecked] = useState(false);
+  const [lateMessage, setLateMessage] = useState(LATE_ENTRY_MESSAGE);
+  const [pendingLateSubmitTasks, setPendingLateSubmitTasks] = useState<
+    Array<Record<string, unknown>> | null
+  >(null);
+
   const buildQueryString = () => {
     const sp = new URLSearchParams();
     if (filterStartDate) sp.set('startDate', filterStartDate);
@@ -379,8 +395,46 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     }
   };
 
+  const hasOwnOnTimeTodayTask = todayTasks.some(
+    (t) =>
+      t.task_date === todayYmd &&
+      !t.is_late_entry &&
+      (t.ae_user_id === user.id || t.ae_email.toLowerCase() === user.email.toLowerCase())
+  );
+
+  const checkLateEntryStatus = async (openModalIfLate: boolean) => {
+    try {
+      const res = await apiFetch<{
+        isLateEntry: boolean;
+        hasOnTimeEntryToday?: boolean;
+        message?: string;
+      }>('/api/tasks/late-status');
+      const late = Boolean(res?.isLateEntry);
+      const hasOnTime = Boolean(res?.hasOnTimeEntryToday);
+      if (res?.message) setLateMessage(res.message);
+      setHasOnTimeEntryToday(hasOnTime);
+      setIsLateEntry(late);
+      if (late && !hasOnTime && openModalIfLate && !lateAcknowledged) {
+        setLateCheckboxChecked(false);
+        setShowLateModal(true);
+      } else if (!late || hasOnTime) {
+        setShowLateModal(false);
+      }
+      return late;
+    } catch {
+      const fallbackLate = isLateEntryTime() && !hasOwnOnTimeTodayTask;
+      setIsLateEntry(fallbackLate);
+      if (fallbackLate && openModalIfLate && !lateAcknowledged) {
+        setLateCheckboxChecked(false);
+        setShowLateModal(true);
+      }
+      return fallbackLate;
+    }
+  };
+
   useEffect(() => {
     loadOptions();
+    void checkLateEntryStatus(true);
   }, []);
 
   useEffect(() => {
@@ -573,31 +627,83 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     });
   };
 
-  const submitPreparedTasks = async (preparedTasks: Array<Record<string, unknown>>) => {
+  const submitPreparedTasks = async (
+    preparedTasks: Array<Record<string, unknown>>,
+    acknowledgedOverride = false
+  ) => {
+    const effectiveAck = acknowledgedOverride || lateAcknowledged;
+    const alreadyHasOnTime = hasOnTimeEntryToday || hasOwnOnTimeTodayTask;
+    const currentlyLate = (isLateEntry || isLateEntryTime()) && !alreadyHasOnTime;
+    if (currentlyLate && !effectiveAck) {
+      setIsLateEntry(true);
+      setPendingLateSubmitTasks(preparedTasks);
+      setLateCheckboxChecked(false);
+      setShowLateModal(true);
+      return;
+    }
+
     setSubmitting(true);
     const currentDay = getTodayYmd();
     try {
-      await apiFetch('/api/tasks', {
+      const res = await apiFetch<{
+        tasks?: AeDailyTaskRow[];
+      }>('/api/tasks', {
         method: 'POST',
         body: JSON.stringify({
           taskDate: currentDay,
           tasks: preparedTasks,
+          lateAcknowledged: effectiveAck,
         }),
       });
+      const submittedLateRow = res?.tasks?.find((row) => row.is_late_entry);
+      const submittedAsLate = Boolean(submittedLateRow);
+      if (submittedAsLate) {
+        setIsLateEntry(true);
+      } else if (res?.tasks && res.tasks.length > 0) {
+        setHasOnTimeEntryToday(true);
+        setIsLateEntry(false);
+      }
+
+      const lateDurationText =
+        submittedLateRow &&
+        typeof submittedLateRow.late_by_minutes === 'number' &&
+        submittedLateRow.late_by_minutes > 0
+          ? ` (Late by ${formatLateByDuration(submittedLateRow.late_by_minutes)})`
+          : '';
 
       setFormSuccess(
         preparedTasks.length === 1
-          ? `Task "${String(preparedTasks[0].taskType)}" (${String(preparedTasks[0].status)}) submitted successfully.`
-          : `${preparedTasks.length} tasks submitted successfully.`
+          ? `Task "${String(preparedTasks[0].taskType)}" (${String(preparedTasks[0].status)}) submitted successfully${submittedAsLate ? ` — recorded as a Late Entry${lateDurationText}` : ''}.`
+          : `${preparedTasks.length} tasks submitted successfully${submittedAsLate ? ` — recorded as Late Entry${lateDurationText}` : ''}.`
       );
       setTaskDate(currentDay);
       setDraftRows([createEmptyDraftRow()]);
       setMailDate(currentDay);
       await loadTasks();
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'Failed to submit tasks.');
+      const msg = err instanceof Error ? err.message : 'Failed to submit tasks.';
+      if (msg === LATE_ENTRY_MESSAGE || msg === lateMessage) {
+        setIsLateEntry(true);
+        setLateAcknowledged(false);
+        setPendingLateSubmitTasks(preparedTasks);
+        setLateCheckboxChecked(false);
+        setShowLateModal(true);
+        return;
+      }
+      setFormError(msg);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAcknowledgeLateEntry = () => {
+    if (!lateCheckboxChecked) return;
+    setLateAcknowledged(true);
+    setShowLateModal(false);
+    if (pendingLateSubmitTasks) {
+      const tasksToSubmit = pendingLateSubmitTasks;
+      setPendingLateSubmitTasks(null);
+      void submitPreparedTasks(tasksToSubmit, true);
     }
   };
 
@@ -793,6 +899,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     try {
       await apiFetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
       await loadTasks();
+      void checkLateEntryStatus(false);
     } catch (err: unknown) {
       setListError(err instanceof Error ? err.message : 'Unable to delete task.');
     }
@@ -846,7 +953,13 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         </div>
         <button
           type="button"
-          onClick={() => setShowForm((v) => !v)}
+          onClick={() => {
+            const nextShow = !showForm;
+            setShowForm(nextShow);
+            if (nextShow && !lateAcknowledged) {
+              void checkLateEntryStatus(true);
+            }
+          }}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
         >
           <Plus className="w-4 h-4" />
@@ -864,6 +977,12 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                 Submitting as <span className="font-semibold text-slate-800">{user.name}</span> ({user.email}) · <span className="font-bold text-teal-700">Task should be filled by 10:30 A.M.</span>
               </p>
             </div>
+            {isLateEntry && lateAcknowledged && !hasOnTimeEntryToday && !hasOwnOnTimeTodayTask && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold whitespace-nowrap shrink-0">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>Late Entry Acknowledged (10:36 A.M. – 04:59 P.M.)</span>
+              </span>
+            )}
           </div>
 
           {formError && (
@@ -1902,6 +2021,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Description</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Remarks</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Status</th>
+                  <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Entry Type</th>
                   <th className="px-3.5 py-3 font-semibold whitespace-nowrap">Submitted At</th>
                   <th className="px-3.5 py-3 font-semibold text-right whitespace-nowrap">Action</th>
                 </tr>
@@ -2075,6 +2195,17 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
                           </span>
                         )}
                       </td>
+                      <td className="px-3.5 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
+                            t.is_late_entry
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes)}
+                        </span>
+                      </td>
                       <td className="px-3.5 py-3 font-mono tabular-nums text-slate-500 whitespace-nowrap">
                         {t.created_at}
                       </td>
@@ -2102,6 +2233,14 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
           </div>
         )}
       </section>
+
+      <LateEntryModal
+        isOpen={showLateModal}
+        message={lateMessage}
+        acknowledged={lateCheckboxChecked}
+        onToggleAcknowledge={setLateCheckboxChecked}
+        onProceed={handleAcknowledgeLateEntry}
+      />
     </div>
   );
 }
@@ -2189,3 +2328,76 @@ function NotMentionedModal({
     </div>
   );
 }
+
+interface LateEntryModalProps {
+  isOpen: boolean;
+  message: string;
+  acknowledged: boolean;
+  onToggleAcknowledge: (checked: boolean) => void;
+  onProceed: () => void;
+}
+
+function LateEntryModal({
+  isOpen,
+  message,
+  acknowledged,
+  onToggleAcknowledge,
+  onProceed,
+}: LateEntryModalProps) {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="late-entry-modal-title"
+    >
+      <div className="bg-white border border-red-200 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 bg-red-50 border-b border-red-200 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-red-100 border border-red-200 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5 text-red-700" />
+          </div>
+          <div>
+            <h3 id="late-entry-modal-title" className="text-sm font-bold text-red-900">
+              Late Entry Alert
+            </h3>
+            <p className="text-[11px] font-medium text-red-700">
+              Late Entry window: 10:36 A.M. – 04:59 P.M.
+            </p>
+          </div>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <p className="text-xs leading-relaxed text-slate-800 font-medium">
+            {message}
+          </p>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer select-none transition-colors">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(e) => onToggleAcknowledge(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 cursor-pointer shrink-0"
+            />
+            <span className="text-xs font-semibold text-slate-900">
+              I Acknowledge
+            </span>
+          </label>
+        </div>
+
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+          <button
+            type="button"
+            disabled={!acknowledged}
+            onClick={onProceed}
+            className="px-5 py-2 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+          >
+            Proceed
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

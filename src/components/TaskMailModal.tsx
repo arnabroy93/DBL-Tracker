@@ -27,6 +27,7 @@ import {
   TASK_MAIL_RECIPIENT,
   TaskMailMode,
 } from '../lib/taskMailFormatter.ts';
+import { formatEntryTypeLabel } from '../lib/taskTiming.ts';
 import {
   createGmailDraft,
   fetchThreadRootInternalDateMs,
@@ -676,6 +677,7 @@ export function TaskMailModal({
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Description</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-left">Remarks</th>
             <th className="px-2 py-2 font-bold border border-slate-300 text-center">Status</th>
+            <th className="px-2 py-2 font-bold border border-slate-300 text-center">Entry Type</th>
           </tr>
         </thead>
         <tbody>
@@ -746,6 +748,17 @@ export function TaskMailModal({
                   )}`}
                 >
                   {t.status}
+                </span>
+              </td>
+              <td className="px-2 py-2 border border-slate-300 text-center whitespace-nowrap">
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10.5px] font-semibold ${
+                    t.is_late_entry
+                      ? 'bg-red-50 text-red-700 border-red-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}
+                >
+                  {formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes)}
                 </span>
               </td>
             </tr>

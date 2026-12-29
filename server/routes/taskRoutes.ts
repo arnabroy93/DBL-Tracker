@@ -5,6 +5,12 @@ import { ensureSchemaInitialized, getPool } from '../db/pool.ts';
 import { type AuthRequest, type AuthUser, recordAuditLog, requireAuth } from '../utils/auth.ts';
 import { cleanString, normalizeAeEmail, normalizeCode } from '../utils/normalize.ts';
 import {
+  formatEntryTypeLabel,
+  getLateByMinutes,
+  isLateEntryTime,
+  LATE_ENTRY_CUTOFF_LABEL,
+  LATE_ENTRY_MESSAGE,
+  LATE_ENTRY_WINDOW_LABEL,
   validateAndNormalizeDuration,
   validateAndNormalizeTiming,
 } from '../utils/taskTiming.ts';
@@ -193,6 +199,9 @@ async function fetchTaskRows(
        t.description,
        t.remarks,
        COALESCE(t.status, 'Pending') AS status,
+       COALESCE(t.is_late_entry, 0) AS is_late_entry,
+       t.late_by_minutes,
+       DATE_FORMAT(t.late_acknowledged_at, '%Y-%m-%d %H:%i:%s') AS late_acknowledged_at,
        DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
        UNIX_TIMESTAMP(t.created_at) * 1000 AS created_at_ms
      FROM ae_daily_tasks t
@@ -242,6 +251,12 @@ async function fetchTaskRows(
       description: r.description ? String(r.description) : null,
       remarks: r.remarks ? String(r.remarks) : null,
       status,
+      is_late_entry: Boolean(Number(r.is_late_entry)),
+      late_by_minutes:
+        r.late_by_minutes !== null && r.late_by_minutes !== undefined
+          ? Number(r.late_by_minutes)
+          : null,
+      late_acknowledged_at: r.late_acknowledged_at ? String(r.late_acknowledged_at) : null,
       created_at: String(r.created_at),
       created_at_ms:
         r.created_at_ms !== null && r.created_at_ms !== undefined ? Number(r.created_at_ms) : null,
@@ -250,6 +265,68 @@ async function fetchTaskRows(
 
   return { tasks, aeCtx };
 }
+
+async function hasOnTimeTaskForDate(
+  pool: mysql.Pool,
+  aeCtx: AeIdentityContext,
+  user: AuthUser,
+  taskDate: string
+): Promise<boolean> {
+  const emailKeys = getStrictAeEmailKeys(user, aeCtx);
+  let sql = `SELECT COUNT(*) AS cnt
+             FROM ae_daily_tasks
+             WHERE task_date = ?
+               AND is_active = 1
+               AND COALESCE(is_late_entry, 0) = 0`;
+  const queryParams: unknown[] = [taskDate];
+  if (emailKeys.length > 0) {
+    const placeholders = emailKeys.map(() => '?').join(', ');
+    sql += ` AND (ae_user_id = ? OR LOWER(ae_email) IN (${placeholders}) OR normalized_ae_email IN (${placeholders}))`;
+    queryParams.push(user.id, ...emailKeys, ...emailKeys);
+  } else {
+    sql += ' AND ae_user_id = ?';
+    queryParams.push(user.id);
+  }
+  const [rows] = await pool.query<mysql.RowDataPacket[]>(sql, queryParams);
+  return Number(rows[0]?.cnt || 0) > 0;
+}
+
+router.get('/tasks/late-status', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    await ensureSchemaInitialized();
+    const pool = getPool();
+    const aeCtx = await loadAeIdentityContext(pool);
+    const currentDateYmd = getCurrentDateYmd();
+    const inLateWindow = isLateEntryTime();
+    const hasOnTimeEntryToday = await hasOnTimeTaskForDate(pool, aeCtx, req.user, currentDateYmd);
+    const lateByMinutes = inLateWindow && !hasOnTimeEntryToday ? getLateByMinutes() : 0;
+    res.json({
+      isLateEntry: inLateWindow && !hasOnTimeEntryToday,
+      inLateWindow,
+      hasOnTimeEntryToday,
+      lateByMinutes,
+      cutoffLabel: LATE_ENTRY_CUTOFF_LABEL,
+      windowLabel: LATE_ENTRY_WINDOW_LABEL,
+      message: LATE_ENTRY_MESSAGE,
+    });
+  } catch (err) {
+    console.error('Late status check error:', err);
+    const inLateWindow = isLateEntryTime();
+    res.json({
+      isLateEntry: inLateWindow,
+      inLateWindow,
+      hasOnTimeEntryToday: false,
+      lateByMinutes: inLateWindow ? getLateByMinutes() : 0,
+      cutoffLabel: LATE_ENTRY_CUTOFF_LABEL,
+      windowLabel: LATE_ENTRY_WINDOW_LABEL,
+      message: LATE_ENTRY_MESSAGE,
+    });
+  }
+});
 
 router.get('/tasks/options', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
@@ -544,6 +621,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
       { header: 'Description', key: 'description', width: 42 },
       { header: 'Remarks', key: 'remarks', width: 38 },
       { header: 'Status', key: 'status', width: 24 },
+      { header: 'Entry Type', key: 'entry_type', width: 30 },
       { header: 'Submitted At', key: 'created_at', width: 20 },
     ];
     for (const t of tasks) {
@@ -558,6 +636,7 @@ router.get('/tasks/export', requireAuth, async (req: AuthRequest, res: Response)
         description: t.description || '',
         remarks: t.remarks || '',
         status: t.status || 'Pending',
+        entry_type: formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes),
       });
     }
 
@@ -783,6 +862,21 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
       return;
     }
 
+    const inLateWindow = isLateEntryTime();
+    const hasOnTimeEntryToday = await hasOnTimeTaskForDate(pool, aeCtx, req.user, taskDate);
+    const serverIsLate = inLateWindow && !hasOnTimeEntryToday;
+    const lateByMinutes = serverIsLate ? getLateByMinutes() : null;
+    const lateAcknowledged = Boolean(req.body?.lateAcknowledged);
+    if (serverIsLate && !lateAcknowledged) {
+      res.status(400).json({
+        error: LATE_ENTRY_MESSAGE,
+        requiresLateAcknowledgement: true,
+        isLateEntry: true,
+        lateByMinutes,
+      });
+      return;
+    }
+
     const validatedByIndex = new Map<number, ValidatedTaskInsertItem>();
 
     // Pass 1: Validate all non-Backup Observation tasks first so Observation timings are ready
@@ -953,8 +1047,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           `INSERT INTO ae_daily_tasks
            (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id,
             centre_code, normalized_centre_code, batch_code, normalized_batch_code,
-            trainer_name, batch_type, timing, description, remarks, status, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            trainer_name, batch_type, timing, description, remarks, status, is_late_entry, late_by_minutes, late_acknowledged_at, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${serverIsLate ? 'NOW()' : 'NULL'}, 1)`,
           [
             taskDate,
             req.user.id,
@@ -972,6 +1066,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             item.description,
             item.remarks,
             item.taskStatus,
+            serverIsLate ? 1 : 0,
+            lateByMinutes,
           ]
         );
         insertedIdByIndex.set(item.originalIndex, Number(insertRes.insertId));
@@ -993,8 +1089,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
           `INSERT INTO ae_daily_tasks
            (task_date, ae_user_id, ae_name, ae_email, normalized_ae_email, task_type, linked_observation_id,
             centre_code, normalized_centre_code, batch_code, normalized_batch_code,
-            trainer_name, batch_type, timing, description, remarks, status, is_active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            trainer_name, batch_type, timing, description, remarks, status, is_late_entry, late_by_minutes, late_acknowledged_at, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${serverIsLate ? 'NOW()' : 'NULL'}, 1)`,
           [
             taskDate,
             req.user.id,
@@ -1013,6 +1109,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
             item.description,
             item.remarks,
             item.taskStatus,
+            serverIsLate ? 1 : 0,
+            lateByMinutes,
           ]
         );
         insertedIdByIndex.set(item.originalIndex, Number(insertRes.insertId));
@@ -1051,6 +1149,9 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
          t.description,
          t.remarks,
          COALESCE(t.status, 'Pending') AS status,
+         COALESCE(t.is_late_entry, 0) AS is_late_entry,
+         t.late_by_minutes,
+         DATE_FORMAT(t.late_acknowledged_at, '%Y-%m-%d %H:%i:%s') AS late_acknowledged_at,
          DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          UNIX_TIMESTAMP(t.created_at) * 1000 AS created_at_ms
        FROM ae_daily_tasks t
@@ -1090,6 +1191,12 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         description: r.description ? String(r.description) : null,
         remarks: r.remarks ? String(r.remarks) : null,
         status: normalizeTaskStatus(r.status),
+        is_late_entry: Boolean(Number(r.is_late_entry)),
+        late_by_minutes:
+          r.late_by_minutes !== null && r.late_by_minutes !== undefined
+            ? Number(r.late_by_minutes)
+            : null,
+        late_acknowledged_at: r.late_acknowledged_at ? String(r.late_acknowledged_at) : null,
         created_at: String(r.created_at),
         created_at_ms:
           r.created_at_ms !== null && r.created_at_ms !== undefined ? Number(r.created_at_ms) : null,
@@ -1108,6 +1215,8 @@ router.post('/tasks', requireAuth, async (req: AuthRequest, res: Response) => {
         count: validatedItems.length,
         taskIds: insertedIds,
         taskTypes: validatedItems.map((v) => v.taskType),
+        isLateEntry: serverIsLate,
+        lateByMinutes,
       },
       ipAddress: req.ip,
     });

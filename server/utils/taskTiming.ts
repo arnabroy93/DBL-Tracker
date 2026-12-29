@@ -196,3 +196,62 @@ export function validateAndNormalizeDuration(
   };
 }
 
+export const LATE_ENTRY_CUTOFF_MINUTES = 10 * 60 + 35; // 10:35 A.M. IST
+export const LATE_ENTRY_START_MINUTES = 10 * 60 + 36; // 10:36 A.M. IST
+export const LATE_ENTRY_END_MINUTES = 16 * 60 + 59; // 04:59 P.M. IST
+export const LATE_ENTRY_CUTOFF_LABEL = '10:35 A.M.';
+export const LATE_ENTRY_WINDOW_LABEL = '10:36 A.M. – 04:59 P.M.';
+export const LATE_ENTRY_MESSAGE =
+  "You are already late, and this entry will be recorded as a Late Entry. Kindly click the 'I Acknowledge' checkbox to proceed.";
+
+function getIstTotalMinutes(now: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return hour * 60 + minute;
+}
+
+export function isLateEntryTime(now: Date = new Date()): boolean {
+  const totalMinutes = getIstTotalMinutes(now);
+  return totalMinutes >= LATE_ENTRY_START_MINUTES && totalMinutes <= LATE_ENTRY_END_MINUTES;
+}
+
+export function getLateByMinutes(now: Date = new Date()): number {
+  const totalMinutes = getIstTotalMinutes(now);
+  if (totalMinutes < LATE_ENTRY_START_MINUTES || totalMinutes > LATE_ENTRY_END_MINUTES) {
+    return 0;
+  }
+  return Math.max(1, totalMinutes - LATE_ENTRY_CUTOFF_MINUTES);
+}
+
+export function formatLateByDuration(minutes: number | null | undefined): string | null {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) {
+    return null;
+  }
+  const rounded = Math.round(minutes);
+  const hrs = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hrs > 0 && mins > 0) {
+    return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ${mins} ${mins === 1 ? 'min' : 'mins'}`;
+  }
+  if (hrs > 0) {
+    return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  }
+  return `${mins} ${mins === 1 ? 'min' : 'mins'}`;
+}
+
+export function formatEntryTypeLabel(
+  isLateEntry?: boolean,
+  lateByMinutes?: number | null
+): string {
+  if (!isLateEntry) return 'On Time';
+  const duration = formatLateByDuration(lateByMinutes);
+  return duration ? `Late Entry (Late by ${duration})` : 'Late Entry';
+}
+
+

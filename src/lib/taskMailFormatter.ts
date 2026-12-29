@@ -4,6 +4,7 @@ import {
   AeTaskType,
   TaskBatchType,
 } from '../types/index.ts';
+import { formatEntryTypeLabel } from './taskTiming.ts';
 
 export const TASK_MAIL_RECIPIENT = 'piem@anudip.org';
 export const TASK_MAIL_CC = 'arnab.roy@anudip.org';
@@ -259,6 +260,7 @@ const EMAIL_TABLE_HEADERS = [
   'Description',
   'Remarks',
   'Status',
+  'Entry Type',
 ] as const;
 
 export type TaskMailMode = 'INITIAL' | 'REPLY';
@@ -298,6 +300,7 @@ function buildPlainTextTable(rows: AeDailyTaskRow[]): string[] {
     (t.description || '—').replace(/\s+/g, ' ').trim(),
     (t.remarks || '—').replace(/\s+/g, ' ').trim(),
     t.status || 'Pending',
+    formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes),
   ]);
 
   const colWidths = EMAIL_TABLE_HEADERS.map((h, i) =>
@@ -325,15 +328,16 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
     { label: 'Task Date', width: '8%', align: 'left' },
     { label: 'AE Name', width: '8%', align: 'left' },
     { label: 'Task Type', width: '9%', align: 'left' },
-    { label: 'Linked Observation', width: '11%', align: 'left' },
+    { label: 'Linked Observation', width: '10%', align: 'left' },
     { label: 'Center Code', width: '6%', align: 'center' },
     { label: 'Batch Code', width: '9%', align: 'left' },
-    { label: 'Trainer Name', width: '9%', align: 'left' },
+    { label: 'Trainer Name', width: '8%', align: 'left' },
     { label: 'Batch Type', width: '6%', align: 'center' },
-    { label: 'Timing / Duration', width: '10%', align: 'left' },
-    { label: 'Description', width: '9%', align: 'left' },
-    { label: 'Remarks', width: '9%', align: 'left' },
+    { label: 'Timing / Duration', width: '9%', align: 'left' },
+    { label: 'Description', width: '8%', align: 'left' },
+    { label: 'Remarks', width: '8%', align: 'left' },
     { label: 'Status', width: '6%', align: 'center' },
+    { label: 'Entry Type', width: '11%', align: 'center' },
   ];
 
   return `<table cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%;table-layout:auto;background-color:#ffffff;border:1px solid #cbd5e1;">
@@ -379,6 +383,12 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
               ? `<span style="color:#3730a3;font-weight:600;">${escapeHtml(t.linked_observation_label)}</span>`
               : `<span style="color:#94a3b8;">&mdash;</span>`;
 
+          const entryTypeLabel = formatEntryTypeLabel(t.is_late_entry, t.late_by_minutes);
+          const entryTypeStyle = t.is_late_entry
+            ? 'background-color:#fef2f2;color:#991b1b;border:1px solid #fecaca;'
+            : 'background-color:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;';
+          const entryTypeBadge = `<span style="${badgeBase}white-space:nowrap;${entryTypeStyle}">${escapeHtml(entryTypeLabel)}</span>`;
+
           return `<tr style="background-color:${rowBg};">
             <td style="${tdBaseStyle}font-family:'Courier New',monospace;font-size:10.5px;color:#334155;white-space:nowrap;text-align:left;">${escapeHtml(t.task_date)}</td>
             <td style="${tdBaseStyle}text-align:left;"><strong style="color:#0f172a;">${escapeHtml(t.ae_name || '—')}</strong></td>
@@ -392,6 +402,7 @@ function buildHtmlTaskTable(rows: AeDailyTaskRow[]): string {
             <td style="${tdBaseStyle}color:#334155;text-align:left;">${descText}</td>
             <td style="${tdBaseStyle}color:#334155;text-align:left;">${remarksText}</td>
             <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${statusBadge}</td>
+            <td style="${tdBaseStyle}white-space:nowrap;text-align:center;">${entryTypeBadge}</td>
           </tr>`;
         })
         .join('')}

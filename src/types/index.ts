@@ -192,6 +192,9 @@ export interface AeDailyTaskRow {
   description: string | null;
   remarks: string | null;
   status: AeTaskStatus;
+  is_late_entry?: boolean;
+  late_acknowledged_at?: string | null;
+  late_by_minutes?: number | null;
   created_at: string;
   created_at_ms?: number | null;
 }

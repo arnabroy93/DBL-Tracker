@@ -316,6 +316,16 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'ae_daily_tasks'
               AND COLUMN_NAME = 'remarks') AS has_task_remarks_col,
            (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'is_late_entry') AS has_task_late_entry_col,
+           (SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'ae_daily_tasks'
+              AND COLUMN_NAME = 'late_by_minutes') AS has_task_late_by_minutes_col,
+           (SELECT COUNT(*)
             FROM users
             WHERE (
               LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
@@ -335,6 +345,8 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       const hasThreadInitialCols = Number(checkRows[0]?.has_thread_initial_cols || 0);
       const hasInterviewTaskType = Number(checkRows[0]?.has_interview_task_type || 0);
       const hasTaskRemarksCol = Number(checkRows[0]?.has_task_remarks_col || 0);
+      const hasTaskLateEntryCol = Number(checkRows[0]?.has_task_late_entry_col || 0);
+      const hasTaskLateByMinutesCol = Number(checkRows[0]?.has_task_late_by_minutes_col || 0);
       const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
       if (
         tableCount >= REQUIRED_SCHEMA_TABLES.length &&
@@ -343,7 +355,9 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         hasLinkedObsCol >= 1 &&
         hasThreadInitialCols >= 1 &&
         hasInterviewTaskType >= 1 &&
-        hasTaskRemarksCol >= 1
+        hasTaskRemarksCol >= 1 &&
+        hasTaskLateEntryCol >= 1 &&
+        hasTaskLateByMinutesCol >= 1
       ) {
         if (pendingAdminNameFixes > 0) {
           await applyAdminNameMigration(pool);
@@ -503,6 +517,37 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
           `ALTER TABLE ae_daily_tasks
            ADD COLUMN remarks TEXT NULL AFTER description`
         );
+      }
+
+      // Ensure existing ae_daily_tasks table has late entry columns
+      const [lateEntryColRows] = await conn.query<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS cnt
+         FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'ae_daily_tasks'
+           AND COLUMN_NAME = 'is_late_entry'`
+      );
+      if (Number(lateEntryColRows[0]?.cnt || 0) === 0) {
+        await conn.query(
+          `ALTER TABLE ae_daily_tasks
+           ADD COLUMN is_late_entry TINYINT(1) NOT NULL DEFAULT 0 AFTER status,
+           ADD COLUMN late_acknowledged_at TIMESTAMP NULL DEFAULT NULL AFTER is_late_entry,
+           ADD COLUMN late_by_minutes INT UNSIGNED NULL DEFAULT NULL AFTER late_acknowledged_at`
+        );
+      } else {
+        const [lateByMinRows] = await conn.query<mysql.RowDataPacket[]>(
+          `SELECT COUNT(*) AS cnt
+           FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME = 'ae_daily_tasks'
+             AND COLUMN_NAME = 'late_by_minutes'`
+        );
+        if (Number(lateByMinRows[0]?.cnt || 0) === 0) {
+          await conn.query(
+            `ALTER TABLE ae_daily_tasks
+             ADD COLUMN late_by_minutes INT UNSIGNED NULL DEFAULT NULL AFTER late_acknowledged_at`
+          );
+        }
       }
 
       // Ensure ae_task_mail_threads tracks start-of-day tasks for separating Additional Activity in reply emails
