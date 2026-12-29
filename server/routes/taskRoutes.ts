@@ -129,6 +129,7 @@ function buildTasksWhere(
   const taskType = cleanString(query.taskType);
   const batchType = cleanString(query.batchType);
   const status = cleanString(query.status);
+  const entryType = cleanString(query.entryType);
   const centreCode = normalizeCode(query.centreCode);
   const search = cleanString(query.search);
 
@@ -151,6 +152,14 @@ function buildTasksWhere(
   if (status && (TASK_STATUSES as readonly string[]).includes(status)) {
     clauses.push("COALESCE(t.status, 'Pending') = ?");
     params.push(status);
+  }
+  if (entryType) {
+    const normEntryType = entryType.toLowerCase();
+    if (normEntryType === 'late entry' || normEntryType === 'late') {
+      clauses.push('COALESCE(t.is_late_entry, 0) = 1');
+    } else if (normEntryType === 'on time' || normEntryType === 'ontime') {
+      clauses.push('COALESCE(t.is_late_entry, 0) = 0');
+    }
   }
   if (centreCode) {
     clauses.push('t.normalized_centre_code = ?');

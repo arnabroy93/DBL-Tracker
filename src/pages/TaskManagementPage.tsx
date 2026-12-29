@@ -296,11 +296,13 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
   const [filterEndDate, setFilterEndDate] = useState(getTodayYmd);
   const [filterTaskType, setFilterTaskType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [filterEntryType, setFilterEntryType] = useState('');
   const [filterAeMember, setFilterAeMember] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [mailDate, setMailDate] = useState(getTodayYmd);
   const [mailModalOpen, setMailModalOpen] = useState(false);
   const [notMentionedOpen, setNotMentionedOpen] = useState(false);
+  const [lateEntriesOpen, setLateEntriesOpen] = useState(false);
 
   // Late entry (10:36 A.M. – 04:59 P.M. IST) acknowledgement gate
   const [isLateEntry, setIsLateEntry] = useState(false);
@@ -319,6 +321,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     if (filterEndDate) sp.set('endDate', filterEndDate);
     if (filterTaskType) sp.set('taskType', filterTaskType);
     if (filterStatus) sp.set('status', filterStatus);
+    if (filterEntryType) sp.set('entryType', filterEntryType);
     if (!isAeMember && filterAeMember) sp.set('aeMember', filterAeMember);
     if (searchTerm.trim()) sp.set('search', searchTerm.trim());
     const qs = sp.toString();
@@ -334,6 +337,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         filterEndDate ||
         filterTaskType ||
         filterStatus ||
+        filterEntryType ||
         (!isAeMember && filterAeMember) ||
         searchTerm.trim()
     );
@@ -439,7 +443,15 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
 
   useEffect(() => {
     loadTasks();
-  }, [filterStartDate, filterEndDate, filterTaskType, filterStatus, filterAeMember, searchTerm]);
+  }, [
+    filterStartDate,
+    filterEndDate,
+    filterTaskType,
+    filterStatus,
+    filterEntryType,
+    filterAeMember,
+    searchTerm,
+  ]);
 
   const updateDraftRow = (localId: string, updater: (prev: DraftTaskRow) => DraftTaskRow) => {
     setDraftRows((prev) => prev.map((r) => (r.localId === localId ? updater(r) : r)));
@@ -926,6 +938,7 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
     setFilterEndDate(getTodayYmd());
     setFilterTaskType('');
     setFilterStatus('');
+    setFilterEntryType('');
     setFilterAeMember('');
     setSearchTerm('');
     setMailDate(getTodayYmd());
@@ -1782,8 +1795,8 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
 
       {/* Filters & Export Bar */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
-          <div className="lg:col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 items-end">
+          <div className="sm:col-span-2 md:col-span-3 xl:col-span-2">
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">
               Search
             </label>
@@ -1877,6 +1890,22 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               ))}
             </select>
           </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              Entry Type
+            </label>
+            <select
+              value={filterEntryType}
+              onChange={(e) => setFilterEntryType(e.target.value)}
+              aria-label="Filter by Entry Type"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-900"
+            >
+              <option value="">All Entry Types</option>
+              <option value="On Time">On Time</option>
+              <option value="Late Entry">Late Entry</option>
+            </select>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -1948,15 +1977,26 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
               <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
             </button>
             {!isAeMember && (
-              <button
-                type="button"
-                onClick={() => setNotMentionedOpen(true)}
-                title="View AE Members who have not submitted tasks"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg cursor-pointer whitespace-nowrap"
-              >
-                <AlertCircle className="w-3.5 h-3.5" />
-                <span>Not Mentioned</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setNotMentionedOpen(true)}
+                  title="View AE Members who have not submitted tasks"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>Not Mentioned</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLateEntriesOpen(true)}
+                  title="View AE Members who submitted late entries"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Late Entries</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1978,6 +2018,23 @@ export function TaskManagementPage({ user }: { user: AuthUser }) {
         submittedTasks={tasks}
         startDate={filterStartDate}
         endDate={filterEndDate}
+      />
+
+      <LateEntriesModal
+        isOpen={lateEntriesOpen}
+        onClose={() => setLateEntriesOpen(false)}
+        startDate={filterStartDate}
+        endDate={filterEndDate}
+        onFilterMember={(email) => {
+          setFilterEntryType('Late Entry');
+          setFilterAeMember(email);
+          setLateEntriesOpen(false);
+        }}
+        onFilterAllLate={() => {
+          setFilterEntryType('Late Entry');
+          setFilterAeMember('');
+          setLateEntriesOpen(false);
+        }}
       />
 
       <TaskMailModal
@@ -2316,6 +2373,202 @@ function NotMentionedModal({
         </div>
 
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface LateEntriesModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  startDate: string;
+  endDate: string;
+  onFilterMember: (email: string) => void;
+  onFilterAllLate: () => void;
+}
+
+function LateEntriesModal({
+  isOpen,
+  onClose,
+  startDate,
+  endDate,
+  onFilterMember,
+  onFilterAllLate,
+}: LateEntriesModalProps) {
+  const [lateTasks, setLateTasks] = useState<AeDailyTaskRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const sp = new URLSearchParams();
+    if (startDate) sp.set('startDate', startDate);
+    if (endDate) sp.set('endDate', endDate);
+    sp.set('entryType', 'Late Entry');
+
+    apiFetch<{ tasks: AeDailyTaskRow[] }>(`/api/tasks?${sp.toString()}`)
+      .then((res) => {
+        if (!cancelled) {
+          setLateTasks((res.tasks || []).filter((t) => t.is_late_entry));
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load late entries.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, startDate, endDate]);
+
+  if (!isOpen) return null;
+
+  const groupedMap = new Map<
+    string,
+    {
+      name: string;
+      email: string;
+      count: number;
+      maxLateMinutes: number;
+      dates: Set<string>;
+      latestCreatedAt: string;
+    }
+  >();
+
+  for (const t of lateTasks) {
+    const emailKey = (t.ae_email || '').toLowerCase().trim();
+    const existing = groupedMap.get(emailKey);
+    const mins = typeof t.late_by_minutes === 'number' && t.late_by_minutes > 0 ? t.late_by_minutes : 0;
+    if (existing) {
+      existing.count += 1;
+      if (mins > existing.maxLateMinutes) existing.maxLateMinutes = mins;
+      existing.dates.add(t.task_date);
+      if (t.created_at > existing.latestCreatedAt) {
+        existing.latestCreatedAt = t.created_at;
+      }
+    } else {
+      groupedMap.set(emailKey, {
+        name: t.ae_name || t.ae_email,
+        email: t.ae_email,
+        count: 1,
+        maxLateMinutes: mins,
+        dates: new Set([t.task_date]),
+        latestCreatedAt: t.created_at || '',
+      });
+    }
+  }
+
+  const lateMembers = Array.from(groupedMap.values()).sort(
+    (a, b) => b.maxLateMinutes - a.maxLateMinutes || b.count - a.count || a.name.localeCompare(b.name)
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">AE Members with Late Entries</h3>
+            <p className="text-xs text-slate-500">
+              Period: {startDate || 'All'} to {endDate || 'All'} ({lateMembers.length} AE member
+              {lateMembers.length === 1 ? '' : 's'} · {lateTasks.length} late task
+              {lateTasks.length === 1 ? '' : 's'})
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto space-y-3">
+          {loading ? (
+            <div className="py-8 text-center text-xs text-slate-500">Loading late entries...</div>
+          ) : error ? (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-800">
+              {error}
+            </div>
+          ) : lateMembers.length === 0 ? (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-center text-xs text-emerald-800 font-medium">
+              No AE Members have submitted late entries for the selected date range!
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {lateMembers.map((m, idx) => (
+                <div
+                  key={m.email}
+                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-6 h-6 rounded-full bg-red-100 text-red-800 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                      <div className="text-[11px] text-slate-500 font-mono truncate">{m.email}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {m.dates.size === 1
+                          ? `Date: ${Array.from(m.dates)[0]}`
+                          : `${m.dates.size} dates: ${Array.from(m.dates).sort().join(', ')}`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10.5px] font-semibold">
+                        {m.maxLateMinutes > 0
+                          ? `Late by ${formatLateByDuration(m.maxLateMinutes)}`
+                          : 'Late Entry'}
+                      </span>
+                      <div className="text-[10.5px] text-slate-500 mt-0.5">
+                        {m.count} task{m.count === 1 ? '' : 's'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onFilterMember(m.email)}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md cursor-pointer"
+                    >
+                      View
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+          {lateMembers.length > 0 ? (
+            <button
+              type="button"
+              onClick={onFilterAllLate}
+              className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            >
+              Show All Late Entries in Table
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}
