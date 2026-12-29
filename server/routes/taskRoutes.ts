@@ -43,7 +43,7 @@ export const TASK_STATUSES = [
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-export const NO_BACKUP_SESSION_LABEL = 'No Session Found Against Scheduled Time';
+export const NO_BACKUP_SESSION_LABEL = 'No Scheduled Session Found';
 
 function normalizeTaskStatus(raw: unknown): TaskStatus {
   const s = cleanString(raw);

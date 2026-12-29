@@ -54,7 +54,7 @@ const CREATE_TASK_TYPE_OPTIONS: AeTaskType[] = [
   'Other Activity',
 ];
 
-const NO_BACKUP_SESSION_LABEL = 'No Session Found Against Scheduled Time';
+const NO_BACKUP_SESSION_LABEL = 'No Scheduled Session Found';
 
 const BATCH_TYPE_OPTIONS: TaskBatchType[] = ['Pilot', 'Control', 'Other'];
 const NON_INTERVIEW_TASK_STATUS_OPTIONS: AeTaskStatus[] = [

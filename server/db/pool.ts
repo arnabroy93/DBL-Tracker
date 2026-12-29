@@ -331,6 +331,9 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
               AND TABLE_NAME = 'ae_daily_tasks'
               AND COLUMN_NAME = 'backup_status') AS has_task_backup_status_col,
            (SELECT COUNT(*)
+            FROM ae_daily_tasks
+            WHERE backup_status = 'No Session Found Against Scheduled Time') AS pending_backup_status_fixes,
+           (SELECT COUNT(*)
             FROM users
             WHERE (
               LOWER(TRIM(email)) IN ('arnab.roy@anudip.org', 'arnabredmi3sprime@gmail.com')
@@ -353,6 +356,7 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
       const hasTaskLateEntryCol = Number(checkRows[0]?.has_task_late_entry_col || 0);
       const hasTaskLateByMinutesCol = Number(checkRows[0]?.has_task_late_by_minutes_col || 0);
       const hasTaskBackupStatusCol = Number(checkRows[0]?.has_task_backup_status_col || 0);
+      const pendingBackupStatusFixes = Number(checkRows[0]?.pending_backup_status_fixes || 0);
       const pendingAdminNameFixes = Number(checkRows[0]?.pending_admin_name_fixes || 0);
       if (
         tableCount >= REQUIRED_SCHEMA_TABLES.length &&
@@ -366,6 +370,13 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         hasTaskLateByMinutesCol >= 1 &&
         hasTaskBackupStatusCol >= 1
       ) {
+        if (pendingBackupStatusFixes > 0) {
+          await pool.query(
+            `UPDATE ae_daily_tasks
+             SET backup_status = 'No Scheduled Session Found'
+             WHERE backup_status = 'No Session Found Against Scheduled Time'`
+          );
+        }
         if (pendingAdminNameFixes > 0) {
           await applyAdminNameMigration(pool);
         }
@@ -503,6 +514,12 @@ export async function ensureSchemaInitialized(): Promise<{ initialized: boolean;
         await conn.query(
           `ALTER TABLE ae_daily_tasks
            ADD COLUMN backup_status VARCHAR(100) NULL DEFAULT NULL AFTER linked_observation_id`
+        );
+      } else {
+        await conn.query(
+          `UPDATE ae_daily_tasks
+           SET backup_status = 'No Scheduled Session Found'
+           WHERE backup_status = 'No Session Found Against Scheduled Time'`
         );
       }
 
